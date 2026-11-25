@@ -977,6 +977,13 @@ What it needed, in this branch:
   (`nss-extra/mesh/999-992`), without which the firmware's empty path table
   never gets the paths back.
 
+## Cudy P5 U-Boot mod layout
+
+The stock layout has two 36 MiB firmware slots. The `cudy_p5-ubootmod`
+image uses one 120.25 MiB rootfs and needs the custom U-Boot. Convert the
+layout in U-Boot recovery before installing the matching image.
+See the [installation guide](https://github.com/MayorBug/ubootP5webui/blob/main/INSTALL.md).
+
 ## 256 MB boards
 
 Four IPQ5018 boards on this branch have 256 MB - the TP-Link EX511 v2

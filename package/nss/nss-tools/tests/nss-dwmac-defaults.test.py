@@ -202,6 +202,8 @@ json_cleanup() { :; }
     }, 'cudy p5')
     assert 'network.cfg2.conduit' not in r
     assert run('cudy,p5', r) == r, 'Cudy P5 second run must change nothing'
+    assert run('cudy,p5-ubootmod', ra74) == r, 'U-Boot mod must use the same defaults'
+    assert run('cudy,p5-ubootmod', r) == r, 'U-Boot mod second run must change nothing'
 
     # An admin's Wi-Fi offload choice survives the board's host default.
     r = run('xiaomi,redmi-ax5400', dict(ra74, **{'nss.general.wifi_offload': '1'}))

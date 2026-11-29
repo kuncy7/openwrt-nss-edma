@@ -11,6 +11,7 @@ CONFIG_BUILD_PATENTED=y
 # CONFIG_MESA_USE_LLVM is not set
 CONFIG_KERNEL_HARDLOCKUP_DETECTOR=y
 CONFIG_KERNEL_SOFTLOCKUP_DETECTOR=y
+CONFIG_PACKAGE_kmod-crypto-user=y
 
 # OpenSSL stack (replacing mbedtls)
 # CONFIG_PACKAGE_apk-mbedtls is not set
@@ -41,6 +42,10 @@ CONFIG_PACKAGE_hdmi-launcher=y
 CONFIG_PACKAGE_kmscube=m
 CONFIG_PACKAGE_edid-decode=y
 CONFIG_PACKAGE_v4l-utils=y
+CONFIG_PACKAGE_gstreamer1-libs=y
+CONFIG_PACKAGE_gstreamer1-plugins-base=y
+CONFIG_PACKAGE_gst1-libav=y
+CONFIG_PACKAGE_gst1-mod-alsa=y
 
 # SQLite3 features required by Kodi
 CONFIG_SQLITE3_COLUMN_METADATA=y
@@ -72,6 +77,16 @@ CONFIG_PACKAGE_collectd-mod-thermal=y
 CONFIG_PACKAGE_lm-sensors=y
 CONFIG_PACKAGE_ttyd=y
 
+# Docker, Btrfs & Domoticz (upstream OpenWrt packages)
+CONFIG_PACKAGE_btrfs-progs=y
+CONFIG_PACKAGE_kmod-fs-btrfs=y
+CONFIG_PACKAGE_kmod-br-netfilter=y
+CONFIG_PACKAGE_docker=y
+CONFIG_PACKAGE_docker-compose=y
+CONFIG_PACKAGE_dockerd=y
+CONFIG_PACKAGE_luci-app-dockerman=y
+CONFIG_PACKAGE_domoticz=y
+
 # USB storage, filesystems & network shares (NFS / SMB)
 CONFIG_PACKAGE_block-mount=y
 CONFIG_PACKAGE_blkid=y
@@ -84,7 +99,33 @@ CONFIG_PACKAGE_kmod-fs-cifs=y
 CONFIG_PACKAGE_kmod-fs-nfs=y
 CONFIG_PACKAGE_kmod-fs-nfs-v3=y
 CONFIG_PACKAGE_kmod-fs-nfs-v4=y
+CONFIG_PACKAGE_kmod-fs-nfs-common-rpcsec=y
 CONFIG_PACKAGE_nfs-utils=y
+CONFIG_PACKAGE_rpcbind=y
+
+# Docker (dockerd, compose, LuCI dockerman) with btrfs storage
+CONFIG_PACKAGE_dockerd=y
+CONFIG_PACKAGE_docker=y
+CONFIG_PACKAGE_docker-compose=y
+CONFIG_PACKAGE_containerd=y
+CONFIG_PACKAGE_runc=y
+CONFIG_PACKAGE_tini=y
+CONFIG_PACKAGE_luci-app-dockerman=y
+CONFIG_PACKAGE_kmod-br-netfilter=y
+CONFIG_PACKAGE_kmod-veth=y
+CONFIG_PACKAGE_kmod-nf-ipvs=y
+CONFIG_PACKAGE_kmod-ipt-physdev=y
+CONFIG_PACKAGE_iptables-nft=y
+CONFIG_PACKAGE_ip6tables-nft=y
+CONFIG_PACKAGE_iptables-mod-extra=y
+CONFIG_PACKAGE_btrfs-progs=y
+CONFIG_PACKAGE_kmod-fs-btrfs=y
+
+# Domoticz with Python plugins (no OpenZWave / Telldus)
+CONFIG_PACKAGE_domoticz-ng=y
+CONFIG_DOMOTICZ-NG_PYTHON3=y
+# CONFIG_DOMOTICZ-NG_OPENZWAVE is not set
+# CONFIG_DOMOTICZ-NG_TELLDUS is not set
 
 # CLI utilities & BusyBox QoL
 CONFIG_BUSYBOX_CUSTOM=y

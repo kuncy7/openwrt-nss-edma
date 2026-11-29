@@ -29,6 +29,13 @@
 &qpic_nand {
 	nand@0 {
 		partitions {
+			partition@300000 {
+				nvmem-layout {
+					compatible = "u-boot,env";
+					env-size = <0x40000>;
+				};
+			};
+
 			partition@7c0000 {
 				label = "rootfs";
 				reg = <0x07c0000 0x7840000>;

@@ -1,0 +1,395 @@
+From: kofec
+Subject: [PATCH] ARM: sample the PC of a hard-locked CPU through DBGPCSR
+
+On the WeTek Play (Meson6, Cortex-A9 MPCore, GICv1) the buddy hard lockup
+detector reports "Watchdog detected hard LOCKUP on cpu 1" and then only
+"Sending NMI from CPU 0 to CPUs 1:": without an NMI the backtrace IPI does
+not reach a CPU that runs with interrupts disabled or waits on a stalled
+bus access, and the hardware watchdog resets the SoC 10-20 s later.
+
+The ARMv7 Program Counter Sampling Register can be read by another CPU over
+the memory-mapped debug interface without any cooperation of the stuck one.
+arch_hardlockup_sample_pc(), a weak hook called before the backtrace IPI,
+prints eight DBGPCSR samples of the stuck CPU with DBGDSCR and DBGPRSR.
+
+The debug block of each CPU is located with DBGDRAR/DBGDSAR (CP14, read on
+that CPU at late_initcall and printed). It is mapped only on request, with
+"echo 1 > /sys/kernel/debug/lockup_pcsr" or lockup_pcsr.enable=1, since a
+ROM address that is not visible from the CPU side would fault, and used only
+if the CoreSight component ID and DBGDIDR match and the OS Lock is clear.
+Reading the file samples the other CPUs (an idle one sits in the WFI of
+cpu_v7_do_idle; ffffffff means NIDEN is off). Cortex-A9 samples the last
+committed instruction without an offset (an idle CPU reads as the dsb at
+cpu_v7_do_idle+0, checked against vmlinux on Meson6).
+
+diff -ruN a/arch/arm/Kconfig.debug b/arch/arm/Kconfig.debug
+--- a/arch/arm/Kconfig.debug
++++ b/arch/arm/Kconfig.debug
+@@ -90,6 +90,22 @@
+ 	  In most cases, say N here, unless you are intending to debug the
+ 	  kernel and have access to the kernel binary image.
+ 
++config ARM_LOCKUP_PCSR
++	bool "Sample the PC of a hard-locked CPU through DBGPCSR"
++	depends on CPU_V7 && SMP && HARDLOCKUP_DETECTOR_COUNTS_HRTIMER
++	help
++	  Without an NMI the backtrace IPI of the hard lockup detector does
++	  not reach a CPU that runs with interrupts disabled or waits on a
++	  stalled bus access. With this option the detecting CPU first reads
++	  the stuck CPU's Program Counter Sampling Register through the
++	  memory-mapped debug registers, located with DBGDRAR/DBGDSAR, and
++	  prints the samples. The debug registers are touched only after
++	  "echo 1 > /sys/kernel/debug/lockup_pcsr" or with
++	  lockup_pcsr.enable=1; reading that file samples the other CPUs.
++
++	  Needs non-invasive debug (NIDEN) enabled by the SoC. If unsure,
++	  say N.
++
+ config DEBUG_USER
+ 	bool "Verbose user fault messages"
+ 	help
+diff -ruN a/arch/arm/kernel/Makefile b/arch/arm/kernel/Makefile
+--- a/arch/arm/kernel/Makefile
++++ b/arch/arm/kernel/Makefile
+@@ -72,6 +72,7 @@
+ obj-$(CONFIG_CRASH_DUMP)	+= crash_dump.o
+ obj-$(CONFIG_SWP_EMULATE)	+= swp_emulate.o
+ obj-$(CONFIG_HAVE_HW_BREAKPOINT)	+= hw_breakpoint.o
++obj-$(CONFIG_ARM_LOCKUP_PCSR)	+= lockup_pcsr.o
+ 
+ obj-$(CONFIG_CPU_XSCALE)	+= xscale-cp0.o
+ obj-$(CONFIG_CPU_XSC3)		+= xscale-cp0.o
+diff -ruN a/arch/arm/kernel/lockup_pcsr.c b/arch/arm/kernel/lockup_pcsr.c
+--- a/arch/arm/kernel/lockup_pcsr.c
++++ b/arch/arm/kernel/lockup_pcsr.c
+@@ -0,0 +1,293 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Sample the program counter of a hard-locked CPU through the memory-mapped
++ * ARMv7 debug registers (DBGPCSR).
++ *
++ * Cortex-A9 with a GICv1 has no NMI: the backtrace IPI of the hard lockup
++ * detector never reaches a CPU that spins with interrupts disabled or waits
++ * on a stalled bus access, so the report ends with "Sending NMI from CPU 0
++ * to CPUs 1:" and nothing else. DBGPCSR is read by another CPU over the
++ * debug APB and needs nothing from the stuck one.
++ *
++ * The debug block of every CPU is located with DBGDRAR/DBGDSAR, read on that
++ * CPU through CP14 at boot (always safe). The block itself is touched only
++ * after "echo 1 > /sys/kernel/debug/lockup_pcsr" or with lockup_pcsr.enable=1,
++ * because a ROM address that is not visible from the CPU side would fault;
++ * it is then used only if its CoreSight component ID and DBGDIDR match and
++ * the OS Lock is clear. Reading the file samples the other CPUs.
++ */
++#include <linux/debugfs.h>
++#include <linux/delay.h>
++#include <linux/init.h>
++#include <linux/io.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/nmi.h>
++#include <linux/printk.h>
++#include <linux/seq_file.h>
++#include <linux/sizes.h>
++#include <linux/smp.h>
++#include <linux/uaccess.h>
++
++#define DBGDIDR			0x000
++#define DBGPCSR_R33		0x084	/* v7 Debug, offset implementation defined */
++#define DBGDSCR			0x088
++#define DBGPCSR_R40		0x0a0
++#define DBGOSLSR		0x304
++#define DBGPRSR			0x314
++#define DBGDEVID		0xfc8
++#define DBGCIDR0		0xff0
++
++#define DBGDIDR_PCSR_IMP	BIT(13)
++#define DBGDIDR_DEVID_IMP	BIT(15)
++#define DBGDEVID_PCSAMPLE	GENMASK(3, 0)
++#define DBGOSLSR_OSLK		BIT(1)
++#define DBG_ADDR_VALID		0x3
++#define CORESIGHT_CID_DEBUG	0xb105900d
++
++#define PCSR_SAMPLES		8
++
++struct pcsr_cpu {
++	u32 didr, drar, dsar;
++	phys_addr_t phys;	/* 0 = DBGDRAR/DBGDSAR not valid */
++	void __iomem *base;
++	unsigned int pcsr;	/* offset of DBGPCSR, 0 = not usable */
++};
++
++struct pcsr_snap {
++	u32 prsr, dscr;
++	u32 pc[PCSR_SAMPLES];
++};
++
++static struct pcsr_cpu pcsr_cpus[NR_CPUS];
++static DEFINE_MUTEX(pcsr_lock);
++static bool pcsr_tried;
++
++static bool enable;
++module_param(enable, bool, 0444);
++MODULE_PARM_DESC(enable, "map and use the debug registers at boot");
++
++static void pcsr_read_cp14(void *unused)
++{
++	struct pcsr_cpu *p = &pcsr_cpus[smp_processor_id()];
++
++	asm volatile("mrc p14, 0, %0, c0, c0, 0" : "=r" (p->didr));
++	asm volatile("mrc p14, 0, %0, c1, c0, 0" : "=r" (p->drar));
++	asm volatile("mrc p14, 0, %0, c2, c0, 0" : "=r" (p->dsar));
++}
++
++static unsigned long pcsr_addr(const struct pcsr_cpu *p, u32 v)
++{
++	/*
++	 * The offset of register 33 is implementation defined. Cortex-A9
++	 * (Meson6) samples the last committed instruction with no offset:
++	 * an idle CPU reads as the dsb at cpu_v7_do_idle+0, followed by wfi.
++	 */
++	return v & ~1U;
++}
++
++static bool pcsr_take(unsigned int cpu, struct pcsr_snap *s)
++{
++	const struct pcsr_cpu *p;
++	unsigned int off;
++	int i;
++
++	if (cpu >= NR_CPUS)
++		return false;
++	p = &pcsr_cpus[cpu];
++	off = smp_load_acquire(&p->pcsr);
++	if (!off)
++		return false;
++
++	/* DBGPCSR first: the other two reads are only for context */
++	for (i = 0; i < PCSR_SAMPLES; i++) {
++		s->pc[i] = readl_relaxed(p->base + off);
++		udelay(2);
++	}
++	s->dscr = readl_relaxed(p->base + DBGDSCR);
++	s->prsr = readl_relaxed(p->base + DBGPRSR);
++	return true;
++}
++
++/* Called by the hard lockup detector before its backtrace IPI. */
++void arch_hardlockup_sample_pc(unsigned int cpu)
++{
++	struct pcsr_snap s;
++	int i, n;
++
++	if (!pcsr_take(cpu, &s))
++		return;
++
++	pr_emerg("CPU%u DBGPCSR (DBGDSCR %08x DBGPRSR %08x):\n",
++		 cpu, s.dscr, s.prsr);
++	for (i = 0; i < PCSR_SAMPLES; i += n) {
++		for (n = 1; i + n < PCSR_SAMPLES && s.pc[i + n] == s.pc[i]; n++)
++			;
++		pr_emerg("  %08x x%d %pS\n", s.pc[i], n,
++			 (void *)pcsr_addr(&pcsr_cpus[cpu], s.pc[i]));
++	}
++}
++
++static void pcsr_map_cpu(unsigned int cpu)
++{
++	struct pcsr_cpu *p = &pcsr_cpus[cpu];
++	void __iomem *base;
++	u32 cid = 0, oslsr, didr;
++	unsigned int off = 0;
++	int i;
++
++	if (!p->phys)
++		return;
++
++	base = ioremap(p->phys, SZ_4K);
++	if (!base)
++		return;
++
++	/* component and OS Lock registers answer even with the OS Lock set */
++	for (i = 0; i < 4; i++)
++		cid |= (readl_relaxed(base + DBGCIDR0 + 4 * i) & 0xff) << (8 * i);
++	if (cid != CORESIGHT_CID_DEBUG) {
++		pr_info("lockup_pcsr: CPU%u: %pa is not a debug block (CID %08x)\n",
++			cpu, &p->phys, cid);
++		goto unmap;
++	}
++	oslsr = readl_relaxed(base + DBGOSLSR);
++	if (oslsr & DBGOSLSR_OSLK) {
++		pr_info("lockup_pcsr: CPU%u: OS Lock set (DBGOSLSR %08x)\n",
++			cpu, oslsr);
++		goto unmap;
++	}
++	didr = readl_relaxed(base + DBGDIDR);
++	if (didr != p->didr) {
++		pr_info("lockup_pcsr: CPU%u: %pa belongs to another CPU (DIDR %08x)\n",
++			cpu, &p->phys, didr);
++		goto unmap;
++	}
++
++	if (didr & DBGDIDR_PCSR_IMP)
++		off = DBGPCSR_R33;
++	else if ((didr & DBGDIDR_DEVID_IMP) &&
++		 (readl_relaxed(base + DBGDEVID) & DBGDEVID_PCSAMPLE))
++		off = DBGPCSR_R40;
++	pr_info("lockup_pcsr: CPU%u debug at %pa, DBGPCSR %s\n", cpu, &p->phys,
++		off == DBGPCSR_R33 ? "register 33" :
++		off == DBGPCSR_R40 ? "register 40" : "not implemented");
++	if (!off)
++		goto unmap;
++
++	p->base = base;
++	smp_store_release(&p->pcsr, off);
++	return;
++unmap:
++	iounmap(base);
++}
++
++static void pcsr_enable(void)
++{
++	unsigned int cpu, this_cpu;
++	struct pcsr_snap s;
++
++	mutex_lock(&pcsr_lock);
++	if (pcsr_tried)
++		goto out;
++	pcsr_tried = true;
++
++	for_each_online_cpu(cpu)
++		pcsr_map_cpu(cpu);
++
++	/*
++	 * Self-test: an idle CPU should show the WFI in cpu_v7_do_idle; only
++	 * ffffffff means non-invasive debug (NIDEN) is disabled in this SoC.
++	 */
++	this_cpu = get_cpu();
++	for_each_online_cpu(cpu) {
++		if (cpu != this_cpu && pcsr_take(cpu, &s))
++			pr_info("lockup_pcsr: CPU%u now %08x %pS\n", cpu, s.pc[0],
++				(void *)pcsr_addr(&pcsr_cpus[cpu], s.pc[0]));
++	}
++	put_cpu();
++out:
++	mutex_unlock(&pcsr_lock);
++}
++
++static int pcsr_show(struct seq_file *m, void *unused)
++{
++	unsigned int cpu, this_cpu;
++	struct pcsr_snap s;
++	int i;
++
++	for_each_possible_cpu(cpu) {
++		const struct pcsr_cpu *p = &pcsr_cpus[cpu];
++
++		seq_printf(m, "CPU%u DBGDIDR %08x DBGDRAR %08x DBGDSAR %08x debug %pa %s\n",
++			   cpu, p->didr, p->drar, p->dsar, &p->phys,
++			   READ_ONCE(p->pcsr) ? "in use" :
++			   pcsr_tried ? "not usable" : "not enabled");
++	}
++
++	this_cpu = get_cpu();
++	for_each_online_cpu(cpu) {
++		if (cpu == this_cpu || !pcsr_take(cpu, &s))
++			continue;
++		seq_printf(m, "CPU%u from CPU%u: DBGDSCR %08x DBGPRSR %08x\n",
++			   cpu, this_cpu, s.dscr, s.prsr);
++		for (i = 0; i < PCSR_SAMPLES; i++)
++			seq_printf(m, "  %08x %pS\n", s.pc[i],
++				   (void *)pcsr_addr(&pcsr_cpus[cpu], s.pc[i]));
++	}
++	put_cpu();
++	return 0;
++}
++
++static int pcsr_open(struct inode *inode, struct file *file)
++{
++	return single_open(file, pcsr_show, NULL);
++}
++
++static ssize_t pcsr_write(struct file *file, const char __user *buf,
++			  size_t count, loff_t *ppos)
++{
++	bool on;
++	int ret;
++
++	ret = kstrtobool_from_user(buf, count, &on);
++	if (ret)
++		return ret;
++	if (on)
++		pcsr_enable();
++	return count;
++}
++
++static const struct file_operations pcsr_fops = {
++	.owner		= THIS_MODULE,
++	.open		= pcsr_open,
++	.read		= seq_read,
++	.write		= pcsr_write,
++	.llseek		= seq_lseek,
++	.release	= single_release,
++};
++
++static int __init pcsr_init(void)
++{
++	unsigned int cpu;
++
++	on_each_cpu(pcsr_read_cp14, NULL, 1);
++
++	for_each_online_cpu(cpu) {
++		struct pcsr_cpu *p = &pcsr_cpus[cpu];
++
++		if ((p->drar & DBG_ADDR_VALID) == DBG_ADDR_VALID &&
++		    (p->dsar & DBG_ADDR_VALID) == DBG_ADDR_VALID)
++			p->phys = (phys_addr_t)((p->drar & 0xfffff000) +
++						(s32)(p->dsar & 0xfffff000));
++		pr_info("lockup_pcsr: CPU%u DBGDIDR %08x DBGDRAR %08x DBGDSAR %08x -> %pa\n",
++			cpu, p->didr, p->drar, p->dsar, &p->phys);
++	}
++
++	debugfs_create_file("lockup_pcsr", 0600, NULL, NULL, &pcsr_fops);
++
++	if (enable)
++		pcsr_enable();
++	return 0;
++}
++late_initcall(pcsr_init);
+diff -ruN a/include/linux/nmi.h b/include/linux/nmi.h
+--- a/include/linux/nmi.h
++++ b/include/linux/nmi.h
+@@ -97,6 +97,7 @@
+ #if defined(CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER)
+ void watchdog_hardlockup_touch_cpu(unsigned int cpu);
+ void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs);
++void arch_hardlockup_sample_pc(unsigned int cpu);
+ #endif
+ 
+ #if defined(CONFIG_HARDLOCKUP_DETECTOR_PERF)
+diff -ruN a/kernel/watchdog.c b/kernel/watchdog.c
+--- a/kernel/watchdog.c
++++ b/kernel/watchdog.c
+@@ -153,6 +153,14 @@
+ 	watchdog_buddy_check_hardlockup(new_interrupts);
+ }
+ 
++/*
++ * Report where a hard-locked CPU is executing without its cooperation, for
++ * architectures whose backtrace IPI cannot reach a CPU with interrupts off.
++ */
++void __weak arch_hardlockup_sample_pc(unsigned int cpu)
++{
++}
++
+ void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs)
+ {
+ 	if (per_cpu(watchdog_hardlockup_touched, cpu)) {
+@@ -204,6 +212,7 @@
+ 			printk_cpu_sync_put_irqrestore(flags);
+ 		} else {
+ 			printk_cpu_sync_put_irqrestore(flags);
++			arch_hardlockup_sample_pc(cpu);
+ 			trigger_single_cpu_backtrace(cpu);
+ 		}
+ 

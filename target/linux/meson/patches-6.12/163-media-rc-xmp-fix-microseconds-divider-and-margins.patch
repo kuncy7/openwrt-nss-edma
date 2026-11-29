@@ -1,0 +1,51 @@
+From: kofec
+Subject: [PATCH] media: rc: ir-xmp-decoder: fix microseconds divider and margins
+
+When rc-core switched ir_raw_event durations from nanoseconds to
+microseconds, XMP_UNIT (136 us), XMP_NIBBLE_PREFIX (760 us) and the
+minimum divider threshold (50 us) were converted, but the empirical
+compensation subtracted from the divider remained 2000 (2000 ns = 2 us).
+With microsecond timings, (n[3] - XMP_NIBBLE_PREFIX) / 15 is ~136 us,
+so subtracting 2000 always yields a negative divider (< 50) and every
+XMP frame is rejected with -EINVAL.
+
+Fix the subtraction to 2 us, clamp nibble durations at or below
+XMP_NIBBLE_PREFIX to 0 to avoid unsigned u32 underflow on short
+nibble-0 spaces (~770 us), and widen the half-frame space margin from
+760 us to 1500 us so remotes with ~13050 us half-frame spaces (such as
+ADB/nBox XMP remotes) are not dropped on 10 us receiver jitter.
+
+--- a/drivers/media/rc/ir-xmp-decoder.c
++++ b/drivers/media/rc/ir-xmp-decoder.c
+@@ -87,10 +87,10 @@ static int ir_xmp_decode(struct rc_dev *
+ 			n = data->durations;
+ 			/*
+ 			 * the 4th nibble should be 15 so base the divider on this
+-			 * to transform durations into nibbles. Subtract 2000 from
++			 * to transform durations into nibbles. Subtract 2 from
+ 			 * the divider to compensate for fluctuations in the signal
+ 			 */
+-			divider = (n[3] - XMP_NIBBLE_PREFIX) / 15 - 2000;
++			divider = (int)(n[3] - XMP_NIBBLE_PREFIX) / 15 - 2;
+ 			if (divider < 50) {
+ 				dev_dbg(&dev->dev, "divider to small %d.\n",
+ 					divider);
+@@ -100,7 +100,8 @@ static int ir_xmp_decode(struct rc_dev *
+ 
+ 			/* convert to nibbles and do some sanity checks */
+ 			for (i = 0; i < 16; i++)
+-				n[i] = (n[i] - XMP_NIBBLE_PREFIX) / divider;
++				n[i] = n[i] > XMP_NIBBLE_PREFIX ?
++				       (n[i] - XMP_NIBBLE_PREFIX) / divider : 0;
+ 			sum1 = (15 + n[0] + n[1] + n[2] + n[3] +
+ 				n[4] + n[5] + n[6] + n[7]) % 16;
+ 			sum2 = (15 + n[8] + n[9] + n[10] + n[11] +
+@@ -144,7 +145,7 @@ static int ir_xmp_decode(struct rc_dev *
+ 
+ 			return 0;
+ 
+-		} else if (geq_margin(ev.duration, XMP_HALFFRAME_SPACE, XMP_NIBBLE_PREFIX)) {
++		} else if (geq_margin(ev.duration, XMP_HALFFRAME_SPACE, 1500)) {
+ 			/* Expect 8 or 16 nibble pulses. 16 in case of 'final' frame */
+ 			if (data->count == 16) {
+ 				dev_dbg(&dev->dev, "received half frame pulse at index %d. Probably a final frame key-up event: %u\n",

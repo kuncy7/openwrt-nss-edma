@@ -355,6 +355,17 @@ define Device/tplink_tl-st1008f-v2
 endef
 TARGET_DEVICES += tplink_tl-st1008f-v2
 
+define Device/tplink_tl-st5008f-v2
+  SOC := rtl9303
+  DEVICE_VENDOR := TP-Link
+  DEVICE_MODEL := TL-ST5008F
+  DEVICE_VARIANT := v2.0
+  KERNEL_SIZE := 12032k
+  IMAGE_SIZE := 30464k
+  $(Device/kernel-lzma)
+endef
+TARGET_DEVICES += tplink_tl-st5008f-v2
+
 define Device/ubnt_usw-aggregation
   SOC := rtl9303
   DEVICE_VENDOR := Ubiquiti
@@ -363,6 +374,16 @@ define Device/ubnt_usw-aggregation
   $(Device/kernel-lzma)
 endef
 TARGET_DEVICES += ubnt_usw-aggregation
+
+define Device/ubnt_usw-pro-max-16-poe
+  SOC := rtl9302
+  DEVICE_VENDOR := Ubiquiti
+  DEVICE_MODEL := UniFi USW Pro Max 16 PoE
+  IMAGE_SIZE := 30912k
+  DEVICE_PACKAGES := kmod-hwmon-adt7475 kmod-pse-realtek-mcu-i2c
+  $(Device/kernel-lzma)
+endef
+TARGET_DEVICES += ubnt_usw-pro-max-16-poe
 
 define Device/ubnt_usw-pro-max-24-poe
   SOC := rtl9302

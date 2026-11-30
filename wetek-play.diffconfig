@@ -77,16 +77,6 @@ CONFIG_PACKAGE_collectd-mod-thermal=y
 CONFIG_PACKAGE_lm-sensors=y
 CONFIG_PACKAGE_ttyd=y
 
-# Docker, Btrfs & Domoticz (upstream OpenWrt packages)
-CONFIG_PACKAGE_btrfs-progs=y
-CONFIG_PACKAGE_kmod-fs-btrfs=y
-CONFIG_PACKAGE_kmod-br-netfilter=y
-CONFIG_PACKAGE_docker=y
-CONFIG_PACKAGE_docker-compose=y
-CONFIG_PACKAGE_dockerd=y
-CONFIG_PACKAGE_luci-app-dockerman=y
-CONFIG_PACKAGE_domoticz=y
-
 # USB storage, filesystems & network shares (NFS / SMB)
 CONFIG_PACKAGE_block-mount=y
 CONFIG_PACKAGE_blkid=y
@@ -121,11 +111,8 @@ CONFIG_PACKAGE_iptables-mod-extra=y
 CONFIG_PACKAGE_btrfs-progs=y
 CONFIG_PACKAGE_kmod-fs-btrfs=y
 
-# Domoticz with Python plugins (no OpenZWave / Telldus)
-CONFIG_PACKAGE_domoticz-ng=y
-CONFIG_DOMOTICZ-NG_PYTHON3=y
-# CONFIG_DOMOTICZ-NG_OPENZWAVE is not set
-# CONFIG_DOMOTICZ-NG_TELLDUS is not set
+# Domoticz (upstream OpenWrt packages feed)
+CONFIG_PACKAGE_domoticz=y
 
 # CLI utilities & BusyBox QoL
 CONFIG_BUSYBOX_CUSTOM=y

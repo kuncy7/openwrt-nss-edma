@@ -12,28 +12,37 @@ watchdog reset) as soon as cpufreq changes the CPU rate while the Mali
 GPU is busy; a shorter time on the crystal with interrupts off and a
 fixed system PLL (post dividers only) did not help.
 
-Park the other core in a spin loop with interrupts off from
-PRE_RATE_CHANGE until POST_RATE_CHANGE and switch bit 7 of
-HHI_SYS_CPU_CLK_CNTL directly: clk_hw_set_parent() would propagate the
-rate change to the TWD, whose notifier waits for the parked core.
+Park the other core in WFE with interrupts off from PRE_RATE_CHANGE
+until POST_RATE_CHANGE and switch bit 7 of HHI_SYS_CPU_CLK_CNTL
+directly: clk_hw_set_parent() would propagate the rate change to the
+TWD, whose notifier waits for the parked core.
+
+Do not spin with cpu_relax() while parked: with CONFIG_ARM_ERRATA_754327
+it expands to dmb ish + 10 nops on every iteration, hammering the SCU/L2
+during the clock switch (caught via DBGPCSR hard-locked at dmb ish in
+meson6_cpu_park_other). Keep the synchronization variables in separate
+cache lines, pre-load meson6_cpu_release into L1 before signalling
+parked, wait 10 us after switching to xtal as in the vendor kernel, and
+wake the parked core with dsb(ishst) + sev() after returning to the PLL.
 ---
- drivers/clk/meson/meson6.c | 81 ++++++++++++++++++++++++++++++--------
- 1 file changed, 65 insertions(+), 16 deletions(-)
+ drivers/clk/meson/meson6.c | 112 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 96 insertions(+), 16 deletions(-)
 
 diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
-index 64ce474aa..197ac90f8 100644
 --- a/drivers/clk/meson/meson6.c
 +++ b/drivers/clk/meson/meson6.c
-@@ -21,6 +21,8 @@
+@@ -21,6 +21,10 @@
  #include <linux/regmap.h>
  #include <linux/reset-controller.h>
  #include <linux/slab.h>
-+#include <linux/smp.h>
 +#include <linux/atomic.h>
++#include <linux/cache.h>
++#include <linux/smp.h>
++#include <asm/barrier.h>
  
  #include "clk-regmap.h"
  #include "clk-mpll.h"
-@@ -444,35 +446,82 @@ static struct clk_fixed_factor meson6_periph_clk = {
+@@ -444,35 +448,111 @@ static struct clk_fixed_factor meson6_periph_clk = {
  /*
   * Like on Meson8b the CPU is parked on the crystal while the post divider
   * mux or the system PLL behind it is changed, the vendor kernel does the same.
@@ -42,25 +51,57 @@ index 64ce474aa..197ac90f8 100644
 + * (clk_set_rate_a9() -> smp_call_function(..., wait = 1)), so neither core
 + * touches memory while the CPU clock (and with it the L2 and the A9 AXI
 + * side) is switched. Without that the WeTek Play locks up as soon as the
-+ * CPU rate changes while the Mali GPU is busy. Do the same: park the other
-+ * core in a spin loop with interrupts off from PRE_RATE_CHANGE until
-+ * POST_RATE_CHANGE, and keep the interrupts off here as well.
++ * CPU rate changes while the Mali GPU is busy.
++ *
++ * Park the other core in WFE with interrupts off from PRE_RATE_CHANGE until
++ * POST_RATE_CHANGE, and keep interrupts off on the switching core as well.
++ * Do not spin with cpu_relax(): with CONFIG_ARM_ERRATA_754327 it issues
++ * dmb ish on every iteration, hammering the SCU/L2 right as the CPU clock
++ * switches (caught via DBGPCSR hard-locked at dmb ish inside this loop).
++ * Keep the synchronization variables in separate cache lines and pre-load
++ * meson6_cpu_release into L1 before signalling parked, so even a spurious
++ * WFE wakeup (e.g. from a spin_unlock SEV in regmap) hits L1 cleanly with
++ * no SCU traffic and no barrier.
   */
-+static atomic_t meson6_cpu_parked;
-+static atomic_t meson6_cpu_release;
-+static unsigned long meson6_cpu_clk_irqflags;
++static atomic_t meson6_cpu_parked ____cacheline_aligned;
++static atomic_t meson6_cpu_release ____cacheline_aligned;
++static unsigned long meson6_cpu_clk_irqflags ____cacheline_aligned;
 +static bool meson6_cpu_clk_parked;
++
++static inline void meson6_cpu_wake_other(void)
++{
++#ifdef sev
++	dsb(ishst);
++	sev();
++#endif
++}
 +
 +static void meson6_cpu_park_other(void *unused)
 +{
 +	unsigned long flags;
 +
 +	local_irq_save(flags);
++	/* Bring release line into L1 before signalling parked */
++	(void)atomic_read(&meson6_cpu_release);
++	smp_mb();
 +	atomic_inc(&meson6_cpu_parked);
 +	while (!atomic_read(&meson6_cpu_release))
-+		cpu_relax();
++		wfe();
++	smp_rmb();
 +	atomic_dec(&meson6_cpu_parked);
 +	local_irq_restore(flags);
++}
++
++static void meson6_cpu_unpark_other(void)
++{
++	meson6_cpu_clk_parked = false;
++	smp_wmb();
++	atomic_set(&meson6_cpu_release, 1);
++	meson6_cpu_wake_other();
++	local_irq_restore(meson6_cpu_clk_irqflags);
++	while (atomic_read(&meson6_cpu_parked))
++		cpu_relax();
++	preempt_enable();
 +}
 +
  static int meson6_cpu_clk_notifier_cb(struct notifier_block *nb,
@@ -78,10 +119,13 @@ index 64ce474aa..197ac90f8 100644
 +		preempt_disable();
 +		others = num_online_cpus() - 1;
 +		atomic_set(&meson6_cpu_release, 0);
++		smp_wmb();
 +		if (others > 0) {
 +			smp_call_function(meson6_cpu_park_other, NULL, 0);
 +			while (atomic_read(&meson6_cpu_parked) < others)
 +				cpu_relax();
++			/* Give the parked core time to settle in WFE */
++			udelay(2);
 +		}
 +		local_irq_save(meson6_cpu_clk_irqflags);
 +		meson6_cpu_clk_parked = true;
@@ -92,12 +136,11 @@ index 64ce474aa..197ac90f8 100644
 +		ret = regmap_update_bits(meson6_cpu_clk.map,
 +					 HHI_SYS_CPU_CLK_CNTL, BIT(7), 0);
 +		if (ret) {
-+			meson6_cpu_clk_parked = false;
-+			atomic_set(&meson6_cpu_release, 1);
-+			local_irq_restore(meson6_cpu_clk_irqflags);
-+			preempt_enable();
++			meson6_cpu_unpark_other();
 +			return notifier_from_errno(ret);
 +		}
++		/* Vendor clock.c waits 10 us on xtal before touching PLL/mux */
++		udelay(10);
 +		return NOTIFY_OK;
  
  	case POST_RATE_CHANGE:
@@ -110,12 +153,7 @@ index 64ce474aa..197ac90f8 100644
 +		ret = regmap_update_bits(meson6_cpu_clk.map,
 +					 HHI_SYS_CPU_CLK_CNTL, BIT(7), BIT(7));
 +		udelay(100);
-+		meson6_cpu_clk_parked = false;
-+		atomic_set(&meson6_cpu_release, 1);
-+		local_irq_restore(meson6_cpu_clk_irqflags);
-+		while (atomic_read(&meson6_cpu_parked))
-+			cpu_relax();
-+		preempt_enable();
++		meson6_cpu_unpark_other();
 +		return ret ? notifier_from_errno(ret) : NOTIFY_OK;
  
  	default:
@@ -134,4 +172,3 @@ index 64ce474aa..197ac90f8 100644
  static struct notifier_block meson6_cpu_clk_nb = {
 -- 
 2.53.0
-

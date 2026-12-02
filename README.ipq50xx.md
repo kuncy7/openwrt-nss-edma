@@ -78,6 +78,15 @@ installed from the stock web UI with their `factory` image
 (`…-squashfs-factory-<model>.bin`), which the release carries next to the
 sysupgrade image; the commit that adds each board has the steps.
 
+The TP-Link Archer Air R5 v1 is installed from the stock web UI too: *Advanced ->
+System -> Firmware Update* takes
+`openwrt-qualcommax-ipq50xx-tplink_archer-air-r5-v1-squashfs-factory.bin` (tested
+on stock 1.2.2), which the `256m` group's release carries next to the sysupgrade
+image. Back to stock: hold Reset while powering on until the LED is solid red, set
+the PC to 192.168.0.10/24, open http://192.168.0.1 and upload the official TP-Link
+firmware. That recovery page checks the RSA signature, so it refuses OpenWrt
+images.
+
 The Xiaomi Mi Router AX3000T v2 is the exception for the first install: from
 stock it is installed from a RAM-booted initramfs (steps in the commit that adds
 the board; its note that upgrades must also go through the initramfs no longer
@@ -116,7 +125,7 @@ picks its own memory profile when a radio probes, from the RAM size (see
 | group | boards | memory profile |
 |---|---|---|
 | `std` | 512 MB and 1 GB boards (the release notes list them) | ath11k 512M or 1G by the RAM size (picked at boot), NSS medium |
-| `256m` | Cudy P5, H3C Magic NX30, H3C Magic RC3000 v1, v2 and v3, Ruijie RG-MA3063, TP-Link Archer AX53 v2, TP-Link Archer AX58 v2, TP-Link EX511 v2, Xiaomi CR8806 (also CR8808, CR8809, Redmi AX3000), Xiaomi Redmi AX3000 (single rootfs layout), Xiaomi Mi Router AX3000T v2 | ath11k 256M (picked at boot), NSS low |
+| `256m` | Cudy P5, H3C Magic NX30, H3C Magic RC3000 v1, v2 and v3, Ruijie RG-MA3063, TP-Link Archer Air R5 v1, TP-Link Archer AX53 v2, TP-Link Archer AX58 v2, TP-Link EX511 v2, Xiaomi CR8806 (also CR8808, CR8809, Redmi AX3000), Xiaomi Redmi AX3000 (single rootfs layout), Xiaomi Mi Router AX3000T v2 | ath11k 256M (picked at boot), NSS low |
 
 The exact configuration of each group is in `.github/ci/ipq50xx/` (`common.config`
 + `<group>.config` + `kmods-extra.config`) and, for a given release, in the

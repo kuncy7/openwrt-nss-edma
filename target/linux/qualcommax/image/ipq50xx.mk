@@ -711,6 +711,33 @@ define Device/netgear_wax630e
 endef
 TARGET_DEVICES += netgear_wax630e
 
+define Device/tplink_archer-air-r5-v1
+	$(call Device/FitImageLzma)
+	$(call Device/UbiFit)
+	DEVICE_VENDOR := TP-Link
+	DEVICE_MODEL := Archer Air R5
+	DEVICE_VARIANT := v1
+	DEVICE_DTS_CONFIG := config@mp03.3
+	SOC := ipq5018
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	IMAGE_SIZE := 43008k
+	NAND_SIZE := 128m
+	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
+		ipq-wifi-tplink_archer-air-r5-v1 \
+		kmod-dsa-rtl8365mb
+	IMAGES += factory.bin
+	IMAGE/factory.bin := append-ubi | check-size | mercusys-fwup ArcherAirR5
+	MERCUSYS_SUPPORT_STRING := SupportList:\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:55530000}\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:45550000}\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:4A500000}\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:41550000}\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:43410000}\n \
+		{product_name:Archer Air R5,product_ver:1.0.0,special_id:4B520000}\n
+endef
+TARGET_DEVICES += tplink_archer-air-r5-v1
+
 define Device/tplink_archer-ax53-v2
 	$(call Device/FitImageLzma)
 	$(call Device/UbiFit)

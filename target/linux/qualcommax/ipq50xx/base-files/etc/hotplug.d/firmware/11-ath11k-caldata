@@ -110,6 +110,7 @@ case "$FIRMWARE" in
 		ath11k_set_macflag
 		ath11k_remove_regdomain
 		;;
+	tplink,archer-air-r5-v1|\
 	tplink,archer-ax55-v1|\
 	tplink,archer-ax58-v2)
 		caldata_extract "0:ART" 0x1000 0x20000
@@ -248,6 +249,7 @@ case "$FIRMWARE" in
 		ath11k_set_macflag
 		ath11k_remove_regdomain
 		;;
+	tplink,archer-air-r5-v1|\
 	tplink,archer-ax55-v1|\
 	tplink,archer-ax58-v2)
 		caldata_extract "0:ART" 0x26800 0x20000

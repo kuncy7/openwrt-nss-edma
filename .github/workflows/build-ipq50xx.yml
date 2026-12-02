@@ -345,12 +345,15 @@ jobs:
           # (the Archer AX53/AX58 v2), but install otherwise.
           names=(-name 'openwrt-*-squashfs-sysupgrade.bin'); sums='sysupgrade\.bin'
           # The H3C Magic boards install from the stock web UI with a factory image (one per
-          # stock model name on the RC3000s), in both groups.
+          # stock model name on the RC3000s), in both groups, and so does the Archer Air R5 v1
+          # (256m).
           names+=(-o -name 'openwrt-*-h3c_magic-*-squashfs-factory-*.bin')
           sums+='|h3c_magic-.*-squashfs-factory-.*\.bin'
           if [[ "$GROUP" == 256m ]]; then
             names+=(-o -name 'openwrt-*-xiaomi_mi-router-ax3000t-v2-initramfs-factory.ubi')
             sums+='|xiaomi_mi-router-ax3000t-v2-initramfs-factory\.ubi'
+            names+=(-o -name 'openwrt-*-tplink_archer-air-r5-v1-squashfs-factory.bin')
+            sums+='|tplink_archer-air-r5-v1-squashfs-factory\.bin'
           else
             names+=(-o -name 'openwrt-*-tplink_archer-ax55-v1-initramfs-factory.ubi')
             sums+='|tplink_archer-ax55-v1-initramfs-factory\.ubi'

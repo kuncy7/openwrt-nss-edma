@@ -1,7 +1,7 @@
 # OpenWrt 25.12 for the WeTek Play 1 (fork)
 
 This is a personal fork of [OpenWrt](https://github.com/openwrt/openwrt).
-This branch, `wetek-play-25.12`, is upstream `openwrt-25.12` plus a new
+This branch, `openwrt-25.12-wetek-play`, is upstream `openwrt-25.12` plus a new
 `meson` target for the first **WeTek Play** set-top box (Amlogic Meson6 /
 AML8726-MX). The default branch of this repository,
 [`openwrt-19.07`](https://github.com/kofec/openwrt/tree/openwrt-19.07),
@@ -129,7 +129,7 @@ Target `target/linux/meson`:
 ### Minimal image (OpenWrt base only)
 
 ```sh
-git clone -b wetek-play-25.12 https://github.com/kofec/openwrt.git openwrt-wetek
+git clone -b openwrt-25.12-wetek-play https://github.com/kofec/openwrt.git openwrt-wetek
 cd openwrt-wetek
 ./scripts/feeds update -a && ./scripts/feeds install -a
 cat > .config <<'EOF'
@@ -154,7 +154,7 @@ src-git wetek https://github.com/kofec/openwrt-wetek-packages.git;25.12
 Then build using the included `wetek-play.diffconfig`:
 
 ```sh
-git clone -b wetek-play-25.12 https://github.com/kofec/openwrt.git openwrt-wetek
+git clone -b openwrt-25.12-wetek-play https://github.com/kofec/openwrt.git openwrt-wetek
 cd openwrt-wetek
 ./scripts/feeds update -a && ./scripts/feeds install -a
 cp wetek-play.diffconfig .config

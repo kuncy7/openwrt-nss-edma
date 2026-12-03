@@ -17,32 +17,35 @@ until POST_RATE_CHANGE and switch bit 7 of HHI_SYS_CPU_CLK_CNTL
 directly: clk_hw_set_parent() would propagate the rate change to the
 TWD, whose notifier waits for the parked core.
 
-Do not spin with cpu_relax() while parked: with CONFIG_ARM_ERRATA_754327
-it expands to dmb ish + 10 nops on every iteration, hammering the SCU/L2
-during the clock switch (caught via DBGPCSR hard-locked at dmb ish in
-meson6_cpu_park_other). Keep the synchronization variables in separate
-cache lines, pre-load meson6_cpu_release into L1 before signalling
-parked, wait 10 us after switching to xtal as in the vendor kernel, and
-wake the parked core with dsb(ishst) + sev() after returning to the PLL.
+Disable bottom halves (local_bh_disable/local_bh_enable) across the
+entire park/unpark window: the parked core can be interrupted by the
+IPI while holding a spin_lock_bh() lock (caught live on stmmac
+tx_lock), so allowing irq_exit() softirqs on the switching core before
+local_irq_save() or after local_irq_restore() causes an AB-BA deadlock.
+Park in WFE with separate cache lines and pre-load meson6_cpu_release
+into L1, wait 10 us after switching to xtal as in the vendor kernel,
+and wake the parked core with dsb(ishst) + sev() after returning to
+the PLL.
 ---
- drivers/clk/meson/meson6.c | 112 ++++++++++++++++++++++++++++++-------
- 1 file changed, 96 insertions(+), 16 deletions(-)
+ drivers/clk/meson/meson6.c | 124 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 108 insertions(+), 16 deletions(-)
 
 diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
 --- a/drivers/clk/meson/meson6.c
 +++ b/drivers/clk/meson/meson6.c
-@@ -21,6 +21,10 @@
+@@ -21,6 +21,11 @@
  #include <linux/regmap.h>
  #include <linux/reset-controller.h>
  #include <linux/slab.h>
 +#include <linux/atomic.h>
++#include <linux/bottom_half.h>
 +#include <linux/cache.h>
 +#include <linux/smp.h>
 +#include <asm/barrier.h>
  
  #include "clk-regmap.h"
  #include "clk-mpll.h"
-@@ -444,35 +448,111 @@ static struct clk_fixed_factor meson6_periph_clk = {
+@@ -444,35 +449,117 @@ static struct clk_fixed_factor meson6_periph_clk = {
  /*
   * Like on Meson8b the CPU is parked on the crystal while the post divider
   * mux or the system PLL behind it is changed, the vendor kernel does the same.
@@ -55,13 +58,13 @@ diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
 + *
 + * Park the other core in WFE with interrupts off from PRE_RATE_CHANGE until
 + * POST_RATE_CHANGE, and keep interrupts off on the switching core as well.
-+ * Do not spin with cpu_relax(): with CONFIG_ARM_ERRATA_754327 it issues
-+ * dmb ish on every iteration, hammering the SCU/L2 right as the CPU clock
-+ * switches (caught via DBGPCSR hard-locked at dmb ish inside this loop).
-+ * Keep the synchronization variables in separate cache lines and pre-load
-+ * meson6_cpu_release into L1 before signalling parked, so even a spurious
-+ * WFE wakeup (e.g. from a spin_unlock SEV in regmap) hits L1 cleanly with
-+ * no SCU traffic and no barrier.
++ * Use local_bh_disable() around the whole park/unpark sequence: the parked
++ * core can be interrupted by the IPI while holding a spin_lock_bh() lock
++ * (e.g. stmmac tx_lock), so an irq_exit() softirq on this CPU would
++ * deadlock waiting for that lock. Keep the synchronization variables in
++ * separate cache lines and pre-load meson6_cpu_release into L1 before
++ * signalling parked, so even a spurious WFE wakeup (e.g. from a spin_unlock
++ * SEV in regmap) hits L1 cleanly with no SCU traffic and no barrier.
   */
 +static atomic_t meson6_cpu_parked ____cacheline_aligned;
 +static atomic_t meson6_cpu_release ____cacheline_aligned;
@@ -101,7 +104,7 @@ diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
 +	local_irq_restore(meson6_cpu_clk_irqflags);
 +	while (atomic_read(&meson6_cpu_parked))
 +		cpu_relax();
-+	preempt_enable();
++	local_bh_enable();
 +}
 +
  static int meson6_cpu_clk_notifier_cb(struct notifier_block *nb,
@@ -116,7 +119,12 @@ diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
 -		/* xtal */
 -		parent_clk = clk_hw_get_parent_by_index(&meson6_cpu_clk.hw, 0);
 -		break;
-+		preempt_disable();
++		/*
++		 * Block softirqs (and preemption) before parking the other
++		 * core so irq_exit() cannot contend on a spin_lock_bh() held
++		 * by the parked core.
++		 */
++		local_bh_disable();
 +		others = num_online_cpus() - 1;
 +		atomic_set(&meson6_cpu_release, 0);
 +		smp_wmb();
@@ -124,10 +132,11 @@ diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
 +			smp_call_function(meson6_cpu_park_other, NULL, 0);
 +			while (atomic_read(&meson6_cpu_parked) < others)
 +				cpu_relax();
-+			/* Give the parked core time to settle in WFE */
-+			udelay(2);
 +		}
 +		local_irq_save(meson6_cpu_clk_irqflags);
++		if (others > 0)
++			/* Give the parked core time to settle in WFE */
++			udelay(2);
 +		meson6_cpu_clk_parked = true;
 +		/*
 +		 * Write the mux directly: clk_hw_set_parent() would notify

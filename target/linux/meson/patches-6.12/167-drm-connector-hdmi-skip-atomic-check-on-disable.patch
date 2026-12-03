@@ -1,0 +1,36 @@
+From 0d337b40ca1e532af42516d9e9024baad466319a Mon Sep 17 00:00:00 2001
+From: Liu Ying <victor.liu@nxp.com>
+Date: Fri, 10 Jan 2025 16:48:20 +0800
+Subject: [PATCH] drm/connector: hdmi: Do atomic check when necessary
+
+It's ok to pass atomic check successfully if an atomic commit tries to
+disable the display pipeline which the connector belongs to. That is,
+when the crtc or the best_encoder pointers in struct drm_connector_state
+are NULL, drm_atomic_helper_connector_hdmi_check() should return 0.
+Without the check against the NULL pointers, drm_default_rgb_quant_range()
+called by drm_atomic_helper_connector_hdmi_check() would dereference
+the NULL pointer to_match in drm_match_cea_mode().
+
+Fixes: 8ec116ff21a9 ("drm/display: bridge_connector: provide atomic_check for HDMI bridges")
+Signed-off-by: Liu Ying <victor.liu@nxp.com>
+Reviewed-by: Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
+Link: https://patchwork.freedesktop.org/patch/msgid/20250110084821.3239518-2-victor.liu@nxp.com
+Signed-off-by: Maxime Ripard <mripard@kernel.org>
+
+[kofec: needed together with 166; the crash path is drm_mode_rmfb_work_fn,
+ hit whenever hdmi-launcher, Kodi or Enigma2 releases its framebuffer.]
+---
+diff --git a/drivers/gpu/drm/display/drm_hdmi_state_helper.c b/drivers/gpu/drm/display/drm_hdmi_state_helper.c
+index 32f7041..7e10439 100644
+--- a/drivers/gpu/drm/display/drm_hdmi_state_helper.c
++++ b/drivers/gpu/drm/display/drm_hdmi_state_helper.c
+@@ -502,6 +502,9 @@ int drm_atomic_helper_connector_hdmi_check(struct drm_connector *connector,
+ 		connector_state_get_mode(new_conn_state);
+ 	int ret;
+ 
++	if (!new_conn_state->crtc || !new_conn_state->best_encoder)
++		return 0;
++
+ 	new_conn_state->hdmi.is_limited_range = hdmi_is_limited_range(connector, new_conn_state);
+ 
+ 	ret = hdmi_compute_config(connector, new_conn_state, mode);

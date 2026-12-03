@@ -1,0 +1,166 @@
+From: Michal <kofec@poczta.fm>
+Subject: [PATCH] drm/meson: transwitch-hdmi: detect HDMI HPD transitions and refresh EDID/CEC
+
+meson_transwitch_hdmi currently masks the HPD interrupts and does not
+advertise DRM_BRIDGE_OP_HPD, so moving the HDMI cable to another TV/projector
+port or cycling HPD leaves the cached EDID and CEC physical address stale
+until reboot.
+
+Advertise DRM_BRIDGE_OP_HPD and poll both the live HPD pin status and the
+latched HDMI_OTHER_INTR_STAT edge bits every 500 ms. On disconnect,
+invalidate the CEC physical address and clear the connector EDID; on
+connect (or fast unplug/replug between polls), re-read EDID with short
+retries, update the connector EDID property and refresh the CEC physical
+address before notifying DRM bridges and userspace.
+
+--- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
+@@ -80,6 +80,10 @@ struct meson_txc_hdmi {
+ 	bool				cec_tx_seen_busy;
+ 	u8				cec_log_addr;
+ 
++	struct delayed_work		hpd_poll;
++	enum drm_connector_status	hpd_status;
++	bool				hpd_enabled;
++
+ 	struct drm_bridge		bridge;
+ 	struct drm_bridge		*next_bridge;
+ };
+@@ -1410,6 +1414,9 @@ static const struct drm_edid *meson_txc_
+ 	struct meson_txc_hdmi *priv = bridge_to_meson_txc_hdmi(bridge);
+ 	const struct drm_edid *drm_edid;
+ 
++	if (connector && !priv->connector)
++		priv->connector = connector;
++
+ 	drm_edid = drm_edid_read_custom(connector,
+ 					meson_txc_hdmi_get_edid_block, priv);
+ 	if (!drm_edid) {
+@@ -1424,6 +1431,96 @@ static const struct drm_edid *meson_txc_
+ 	return drm_edid;
+ }
+ 
++static void meson_txc_hdmi_hpd_work(struct work_struct *work)
++{
++	struct meson_txc_hdmi *priv =
++		container_of(work, struct meson_txc_hdmi, hpd_poll.work);
++	enum drm_connector_status status, old_status;
++	unsigned int intr = 0;
++	u32 hpd_edges;
++
++	if (!READ_ONCE(priv->hpd_enabled))
++		return;
++
++	regmap_read(priv->regmap, HDMI_OTHER_INTR_STAT, &intr);
++	hpd_edges = intr & (HDMI_OTHER_INTR_STAT_HPD_FALLING |
++			    HDMI_OTHER_INTR_STAT_HPD_RISING);
++	if (hpd_edges)
++		regmap_write(priv->regmap, HDMI_OTHER_INTR_STAT_CLR, hpd_edges);
++
++	status = (regmap_test_bits(priv->regmap, TX_HDCP_ST_EDID_STATUS,
++				   TX_HDCP_ST_EDID_STATUS_HPD_STATUS) > 0)
++		 ? connector_status_connected
++		 : connector_status_disconnected;
++
++	if (status != priv->hpd_status || hpd_edges) {
++		old_status = priv->hpd_status;
++		priv->hpd_status = status;
++
++		if (status == connector_status_disconnected) {
++			if (priv->cec_adap)
++				cec_phys_addr_invalidate(priv->cec_adap);
++			if (priv->connector) {
++				mutex_lock(&priv->connector->dev->mode_config.mutex);
++				drm_edid_connector_update(priv->connector, NULL);
++				mutex_unlock(&priv->connector->dev->mode_config.mutex);
++			}
++			drm_bridge_hpd_notify(&priv->bridge, status);
++		} else {
++			if (old_status == connector_status_connected ||
++			    (hpd_edges & HDMI_OTHER_INTR_STAT_HPD_FALLING)) {
++				if (priv->cec_adap)
++					cec_phys_addr_invalidate(priv->cec_adap);
++				msleep(150);
++			}
++			if (priv->connector) {
++				const struct drm_edid *drm_edid = NULL;
++				int tries;
++
++				for (tries = 0; tries < 3 && !drm_edid; tries++) {
++					if (tries)
++						msleep(200);
++					drm_edid = meson_txc_hdmi_bridge_edid_read(
++						&priv->bridge, priv->connector);
++				}
++				if (drm_edid) {
++					mutex_lock(&priv->connector->dev->mode_config.mutex);
++					drm_edid_connector_update(priv->connector, drm_edid);
++					mutex_unlock(&priv->connector->dev->mode_config.mutex);
++					drm_edid_free(drm_edid);
++				}
++			}
++			drm_bridge_hpd_notify(&priv->bridge, status);
++		}
++	}
++
++	if (READ_ONCE(priv->hpd_enabled))
++		schedule_delayed_work(&priv->hpd_poll, msecs_to_jiffies(500));
++}
++
++static void meson_txc_hdmi_bridge_hpd_enable(struct drm_bridge *bridge)
++{
++	struct meson_txc_hdmi *priv = bridge_to_meson_txc_hdmi(bridge);
++
++	regmap_write(priv->regmap, HDMI_OTHER_INTR_STAT_CLR,
++		     HDMI_OTHER_INTR_STAT_CLR_HPD_FALLING |
++		     HDMI_OTHER_INTR_STAT_CLR_HPD_RISING);
++	priv->hpd_status = (regmap_test_bits(priv->regmap, TX_HDCP_ST_EDID_STATUS,
++					     TX_HDCP_ST_EDID_STATUS_HPD_STATUS) > 0)
++			   ? connector_status_connected
++			   : connector_status_disconnected;
++	WRITE_ONCE(priv->hpd_enabled, true);
++	schedule_delayed_work(&priv->hpd_poll, msecs_to_jiffies(500));
++}
++
++static void meson_txc_hdmi_bridge_hpd_disable(struct drm_bridge *bridge)
++{
++	struct meson_txc_hdmi *priv = bridge_to_meson_txc_hdmi(bridge);
++
++	WRITE_ONCE(priv->hpd_enabled, false);
++	cancel_delayed_work_sync(&priv->hpd_poll);
++}
++
+ static enum drm_mode_status
+ meson_txc_hdmi_tmds_char_rate_valid(const struct drm_bridge *bridge,
+ 				    const struct drm_display_mode *mode,
+@@ -1820,6 +1915,8 @@ static const struct drm_bridge_funcs mes
+ 	.mode_valid = meson_txc_hdmi_bridge_mode_valid,
+ 	.detect = meson_txc_hdmi_bridge_detect,
+ 	.edid_read = meson_txc_hdmi_bridge_edid_read,
++	.hpd_enable = meson_txc_hdmi_bridge_hpd_enable,
++	.hpd_disable = meson_txc_hdmi_bridge_hpd_disable,
+ 	.hdmi_tmds_char_rate_valid = meson_txc_hdmi_tmds_char_rate_valid,
+ 	.hdmi_write_infoframe = meson_txc_hdmi_write_infoframe,
+ 	.hdmi_clear_infoframe = meson_txc_hdmi_clear_infoframe,
+@@ -2024,8 +2123,10 @@ static int meson_txc_hdmi_probe(struct p
+ 	priv->bridge.of_node = dev->of_node;
+ 	priv->bridge.driver_private = priv;
+ 	priv->bridge.funcs = &meson_txc_hdmi_bridge_funcs;
++	INIT_DELAYED_WORK(&priv->hpd_poll, meson_txc_hdmi_hpd_work);
++	priv->hpd_status = connector_status_unknown;
+ 	priv->bridge.ops = DRM_BRIDGE_OP_DETECT | DRM_BRIDGE_OP_EDID |
+-			   DRM_BRIDGE_OP_HDMI;
++			   DRM_BRIDGE_OP_HPD | DRM_BRIDGE_OP_HDMI;
+ 	priv->bridge.type = DRM_MODE_CONNECTOR_HDMIA;
+ 	priv->bridge.interlace_allowed = true;
+ 	priv->bridge.max_bpc = 12;
+@@ -2076,6 +2176,9 @@ static void meson_txc_hdmi_remove(struct
+ {
+ 	struct meson_txc_hdmi *priv = platform_get_drvdata(pdev);
+ 
++	WRITE_ONCE(priv->hpd_enabled, false);
++	cancel_delayed_work_sync(&priv->hpd_poll);
++
+ 	if (priv->audio_pdev)
+ 		platform_device_unregister(priv->audio_pdev);
+ 

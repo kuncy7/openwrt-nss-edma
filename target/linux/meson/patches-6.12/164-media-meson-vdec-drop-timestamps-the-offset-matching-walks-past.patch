@@ -1,0 +1,106 @@
+From c31e24442f6a8a43b4cfce14f57ec77605c85e91 Mon Sep 17 00:00:00 2001
+From: Michal <18610805+kofec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:23:43 +0100
+Subject: [PATCH] media: meson: vdec: drop timestamps the offset matching walks
+ past
+
+amvdec_dst_buf_done_offset() takes the last timestamp record at or
+before the VIFIFO offset of a picture and deletes only that one (and,
+after 32 checks, the first record past the offset). Records before the
+match that are never taken stay at the head of sess->timestamps for the
+whole session: one per frame with field coded H.264, where the second
+field comes in a packet of its own and the picture is reported at the
+offset of the first, plus parameter sets and SEI. The list is walked
+from the head for every picture, under ts_spinlock with interrupts off.
+
+On a Meson6 WeTek Play with 1080i live TV (2.55 parser packets per
+decoded picture over a day) the SCHED_FIFO irq/36-vdec thread used
+4760 s of CPU0 in 99k runs, ~48 ms each. After about an hour on one
+channel the kernel reported "sched: RT throttling activated", the AIU
+FIFO poll work on CPU0 came late enough for the 200 ms ALSA buffer to
+wrap unnoticed, and the player fell further and further behind.
+
+Count the checks of every record walked past, not only of the first one
+beyond the offset, and drop a record after 32 of them, more than an
+H.264 DPB holds back for reordering. Decrement esparser_queued_bufs for
+a dropped record, its packet will never come back as a picture (the
+drain relies on the count). Compare the offsets with a signed
+difference: they grow with the VIFIFO wrap count and wrap at 4 GiB,
+which 1080i TV reaches in one to two hours.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../staging/media/meson/vdec/vdec_helpers.c   | 42 ++++++++++++++++---
+ 1 file changed, 36 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
+index 3debfce..cef46d2 100644
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.c
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
+@@ -552,6 +552,24 @@ void amvdec_dst_buf_done(struct amvdec_session *sess,
+ }
+ EXPORT_SYMBOL_GPL(amvdec_dst_buf_done);
+ 
++/*
++ * A record the offset matching checked this many times without taking it
++ * will not be taken any more: a packet without a picture of its own (the
++ * second field of a field coded frame, parameter sets, SEI) or a picture the
++ * firmware dropped. More than the 16 pictures an H.264 DPB can hold back for
++ * reordering.
++ */
++#define AMVDEC_TS_MAX_CHECKS	32
++
++static void amvdec_drop_ts(struct amvdec_session *sess,
++			   struct amvdec_timestamp *ts)
++{
++	list_del(&ts->list);
++	kfree(ts);
++	/* its packet will never come back as a picture */
++	atomic_dec_if_positive(&sess->esparser_queued_bufs);
++}
++
+ void amvdec_dst_buf_done_offset(struct amvdec_session *sess,
+ 				struct vb2_v4l2_buffer *vbuf,
+ 				u32 offset, u32 field, bool allow_drop)
+@@ -566,20 +584,32 @@ void amvdec_dst_buf_done_offset(struct amvdec_session *sess,
+ 
+ 	spin_lock_irqsave(&sess->ts_spinlock, flags);
+ 
+-	/* Look for our vififo offset to get the corresponding timestamp. */
++	/*
++	 * Look for our vififo offset to get the corresponding timestamp: the
++	 * last record at or before it. The offsets keep growing and wrap at
++	 * 4 GiB (one to two hours of 1080i TV), hence the signed difference.
++	 */
+ 	list_for_each_entry_safe(tmp, n, &sess->timestamps, list) {
+-		if (tmp->offset > offset) {
++		if ((s32)(tmp->offset - offset) > 0) {
+ 			/*
+ 			 * Delete any record that remained unused for 32 match
+ 			 * checks
+ 			 */
+-			if (tmp->used_count++ >= 32) {
+-				list_del(&tmp->list);
+-				kfree(tmp);
+-			}
++			if (tmp->used_count++ >= AMVDEC_TS_MAX_CHECKS)
++				amvdec_drop_ts(sess, tmp);
+ 			break;
+ 		}
+ 
++		/*
++		 * The previous candidate was walked past. Without counting
++		 * these, the records never taken (one per frame with field
++		 * coded H.264 TV) stayed at the head of the list for the whole
++		 * session and were walked through for every picture, with
++		 * interrupts off: after an hour ~100k records, tens of ms per
++		 * picture in the SCHED_FIFO interrupt thread on CPU0.
++		 */
++		if (match && match->used_count++ >= AMVDEC_TS_MAX_CHECKS)
++			amvdec_drop_ts(sess, match);
+ 		match = tmp;
+ 	}
+ 
+-- 
+2.55.0.windows.3
+

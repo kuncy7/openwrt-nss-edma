@@ -128,8 +128,9 @@ define KernelPackage/drm-vc4
     $(LINUX_DIR)/drivers/gpu/drm/drm_dma_helper.ko \
     $(LINUX_DIR)/drivers/gpu/drm/vc4/vc4.ko \
     $(LINUX_DIR)/drivers/gpu/drm/drm_kms_helper.ko \
-    $(LINUX_DIR)/drivers/media/cec/core/cec.ko
-  AUTOLOAD:=$(call AutoProbe,vc4)
+    $(LINUX_DIR)/drivers/media/cec/core/cec.ko \
+    $(LINUX_DIR)/sound/soc/codecs/snd-soc-hdmi-codec.ko
+  AUTOLOAD:=$(call AutoProbe,snd-soc-hdmi-codec vc4)
 endef
 
 define KernelPackage/drm-vc4/description

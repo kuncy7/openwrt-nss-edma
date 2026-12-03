@@ -20,11 +20,9 @@ Signed-off-by: Maxime Ripard <mripard@kernel.org>
 [kofec: needed together with 166; the crash path is drm_mode_rmfb_work_fn,
  hit whenever hdmi-launcher, Kodi or Enigma2 releases its framebuffer.]
 ---
-diff --git a/drivers/gpu/drm/display/drm_hdmi_state_helper.c b/drivers/gpu/drm/display/drm_hdmi_state_helper.c
-index 32f7041..7e10439 100644
 --- a/drivers/gpu/drm/display/drm_hdmi_state_helper.c
 +++ b/drivers/gpu/drm/display/drm_hdmi_state_helper.c
-@@ -502,6 +502,9 @@ int drm_atomic_helper_connector_hdmi_check(struct drm_connector *connector,
+@@ -502,6 +502,9 @@ int drm_atomic_helper_connector_hdmi_che
  		connector_state_get_mode(new_conn_state);
  	int ret;
  

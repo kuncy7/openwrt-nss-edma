@@ -21,11 +21,9 @@ Signed-off-by: Dmitry Baryshkov <dmitry.baryshkov@linaro.org>
  InfoFrame. Some TVs (Samsung on a MyGica ATV520E) then show "no signal".
  Reported in kofec/openwrt-wetek-packages#1.]
 ---
-diff --git a/drivers/gpu/drm/display/drm_bridge_connector.c b/drivers/gpu/drm/display/drm_bridge_connector.c
-index 3da5b8b..efc74c7 100644
 --- a/drivers/gpu/drm/display/drm_bridge_connector.c
 +++ b/drivers/gpu/drm/display/drm_bridge_connector.c
-@@ -299,11 +299,24 @@ static int drm_bridge_connector_get_modes(struct drm_connector *connector)
+@@ -299,11 +299,24 @@ static int drm_bridge_connector_get_mode
  	return 0;
  }
  

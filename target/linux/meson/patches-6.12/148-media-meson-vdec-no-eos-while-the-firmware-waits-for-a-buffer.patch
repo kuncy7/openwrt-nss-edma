@@ -14,9 +14,9 @@ a buffer. H.264 implements it with AV_SCRATCH_9 bit 31. An application that hold
 every buffer and waits for LAST still gets it 3 s after its last
 capture QBUF.
 
---- a/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 23:13:45.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 23:33:26.953847800 +0100
-@@ -597,6 +597,15 @@
+--- a/drivers/staging/media/meson/vdec/codec_h264.c
++++ b/drivers/staging/media/meson/vdec/codec_h264.c
+@@ -597,6 +597,15 @@ static irqreturn_t codec_h264_isr(struct
  	return IRQ_WAKE_THREAD;
  }
  
@@ -32,16 +32,16 @@ capture QBUF.
  struct amvdec_codec_ops codec_h264_ops = {
  	.start = codec_h264_start,
  	.stop = codec_h264_stop,
-@@ -606,5 +615,6 @@
+@@ -606,5 +615,6 @@ struct amvdec_codec_ops codec_h264_ops =
  	.can_recycle = codec_h264_can_recycle,
  	.recycle = codec_h264_recycle,
  	.eos_sequence = codec_h264_eos_sequence,
 +	.starved = codec_h264_starved,
  	.resume = codec_h264_resume,
  };
---- a/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 19:03:25.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 23:44:06.391033600 +0100
-@@ -146,6 +146,20 @@
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -146,6 +146,20 @@ static void vdec_drain_work(struct work_
  		goto again;
  
  	/*
@@ -62,7 +62,7 @@ capture QBUF.
  	 * The Meson6 MPEG-2 firmware sometimes reads the end of sequence code
  	 * and still keeps its last reference picture; a second EOS sequence
  	 * gets it out. Try that once before giving up on the last picture.
-@@ -362,6 +376,8 @@
+@@ -362,6 +376,8 @@ static void vdec_vb2_buf_queue(struct vb
  	struct v4l2_m2m_ctx *m2m_ctx = sess->m2m_ctx;
  
  	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
@@ -71,9 +71,9 @@ capture QBUF.
  
  	if (!sess->streamon_out)
  		return;
---- a/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 19:03:25.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 23:44:15.639097500 +0100
-@@ -139,6 +139,8 @@
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -139,6 +139,8 @@ struct amvdec_codec_ops {
  	int (*can_recycle)(struct amvdec_core *core);
  	void (*recycle)(struct amvdec_core *core, u32 buf_idx);
  	bool (*watchdog)(struct amvdec_session *sess);
@@ -82,7 +82,7 @@ capture QBUF.
  	void (*drain)(struct amvdec_session *sess);
  	void (*resume)(struct amvdec_session *sess);
  	const u8 * (*eos_sequence)(u32 *len);
-@@ -238,6 +240,7 @@
+@@ -238,6 +240,7 @@ enum amvdec_status {
   * @priv: codec private data
   */
  #define VDEC_DRAIN_POLL_MS	100
@@ -90,7 +90,7 @@ capture QBUF.
  #define VDEC_DRAIN_IDLE_MS	300
  
  struct amvdec_session {
-@@ -297,6 +300,8 @@
+@@ -297,6 +300,8 @@ struct amvdec_session {
  	u64 last_irq_jiffies;
  	/* set by stop_streaming: the threaded ISR must leave the buffers */
  	bool isr_stop;

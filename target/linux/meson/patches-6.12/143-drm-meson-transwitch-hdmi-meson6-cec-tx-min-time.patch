@@ -11,10 +11,9 @@ was rejected ("initiator has unknown logical address 1").
 Only look at the status once the frame could have been sent, len * 24 +
 5 ms after the request, as the vendor cec_ll_tx_polling() does.
 
-diff -urN a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
---- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-19 12:23:00.281888361 +0000
-+++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-19 12:23:00.284566281 +0000
-@@ -61,6 +61,7 @@
+--- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
+@@ -61,6 +61,7 @@ struct meson_txc_hdmi {
  	struct cec_adapter		*cec_adap;
  	struct delayed_work		cec_tx_work;
  	unsigned long			cec_tx_deadline;
@@ -22,7 +21,7 @@ diff -urN a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meso
  	unsigned long			cec_irq_window;
  	unsigned int			cec_irq_count;
  	bool				cec_tx_pending;
-@@ -961,6 +962,11 @@
+@@ -961,6 +962,11 @@ static int meson_txc_cec_transmit(struct
  	meson_txc_cec_write(priv, CEC_TX_MSG_CMD, CEC_TX_REQ_CURRENT);
  
  	priv->cec_tx_pending = true;
@@ -34,7 +33,7 @@ diff -urN a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meso
  	priv->cec_tx_deadline = jiffies + msecs_to_jiffies(CEC_TX_TIMEOUT_MS);
  	mod_delayed_work(system_wq, &priv->cec_tx_work,
  			 msecs_to_jiffies(CEC_TX_POLL_MS));
-@@ -979,6 +985,18 @@
+@@ -979,6 +985,18 @@ static void meson_txc_cec_tx_work(struct
  	if (!priv->cec_tx_pending)
  		return;
  

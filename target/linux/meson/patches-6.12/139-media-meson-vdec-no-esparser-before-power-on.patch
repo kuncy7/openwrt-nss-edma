@@ -10,10 +10,9 @@ parser registers with the clock off and the SoC reset without a message.
 
 Skip the work while the session is stopped or has no VIFIFO.
 
-diff -urN a/drivers/staging/media/meson/vdec/esparser.c b/drivers/staging/media/meson/vdec/esparser.c
---- a/drivers/staging/media/meson/vdec/esparser.c	2026-11-19 08:17:55.578596016 +0000
-+++ b/drivers/staging/media/meson/vdec/esparser.c	2026-11-19 08:17:55.579028437 +0000
-@@ -376,6 +376,18 @@
+--- a/drivers/staging/media/meson/vdec/esparser.c
++++ b/drivers/staging/media/meson/vdec/esparser.c
+@@ -376,6 +376,18 @@ void esparser_queue_all_src(struct work_
  		container_of(work, struct amvdec_session, esparser_queue_work);
  
  	mutex_lock(&sess->lock);

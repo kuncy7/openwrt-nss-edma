@@ -16,7 +16,7 @@ reads that same native layout directly.
 
 --- a/include/uapi/drm/drm_fourcc.h
 +++ b/include/uapi/drm/drm_fourcc.h
-@@ -1454,6 +1454,16 @@
+@@ -1454,6 +1454,16 @@ drm_fourcc_canonicalize_nvidia_format_mo
  #define AMLOGIC_FBC_OPTION_MEM_SAVING		(1ULL << 0)
  
  /*
@@ -35,7 +35,7 @@ reads that same native layout directly.
   * Memory layout:
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
-@@ -487,7 +487,8 @@
+@@ -487,7 +487,8 @@ static void meson_overlay_atomic_update(
  
  	spin_lock_irqsave(&priv->drm->event_lock, flags);
  
@@ -45,7 +45,7 @@ reads that same native layout directly.
  			    DRM_FORMAT_MOD_AMLOGIC_FBC(0, 0)) {
  		priv->viu.vd1_afbc = true;
  
-@@ -766,7 +767,7 @@
+@@ -766,7 +767,7 @@ static bool meson_overlay_format_mod_sup
  	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
  
  	if (meson_vpu_is_meson8_family(meson_overlay->priv))
@@ -54,7 +54,7 @@ reads that same native layout directly.
  
  	if (modifier == DRM_FORMAT_MOD_LINEAR &&
  	    format != DRM_FORMAT_YUV420_8BIT &&
-@@ -863,7 +864,7 @@
+@@ -863,7 +864,7 @@ static const uint32_t supported_drm_form
  };
  
  static const uint64_t format_modifiers_m8[] = {
@@ -65,7 +65,7 @@ reads that same native layout directly.
  
 --- a/include/uapi/linux/videodev2.h
 +++ b/include/uapi/linux/videodev2.h
-@@ -687,6 +687,7 @@
+@@ -687,6 +687,7 @@ struct v4l2_pix_format {
  #define V4L2_PIX_FMT_NV12MT_16X16 v4l2_fourcc('V', 'M', '1', '2') /* 12  Y/CbCr 4:2:0 16x16 tiles */
  #define V4L2_PIX_FMT_NV12M_8L128      v4l2_fourcc('N', 'A', '1', '2') /* Y/CbCr 4:2:0 8x128 tiles */
  #define V4L2_PIX_FMT_NV12M_10BE_8L128 v4l2_fourcc_be('N', 'T', '1', '2') /* Y/CbCr 4:2:0 10-bit 8x128 tiles */
@@ -75,7 +75,7 @@ reads that same native layout directly.
  #define V4L2_PIX_FMT_SBGGR8  v4l2_fourcc('B', 'A', '8', '1') /*  8  BGBG.. GRGR.. */
 --- a/drivers/media/v4l2-core/v4l2-ioctl.c
 +++ b/drivers/media/v4l2-core/v4l2-ioctl.c
-@@ -1372,6 +1372,7 @@
+@@ -1372,6 +1372,7 @@ static void v4l_fill_fmtdesc(struct v4l2
  	case V4L2_PIX_FMT_NV15_4L4:	descr = "10-bit Y/UV 4:2:0 (4x4 Linear)"; break;
  	case V4L2_PIX_FMT_P010_4L4:	descr = "10-bit Y/UV 4:2:0 (4x4 Linear)"; break;
  	case V4L2_PIX_FMT_NV12M:	descr = "Y/UV 4:2:0 (N-C)"; break;
@@ -85,7 +85,7 @@ reads that same native layout directly.
  	case V4L2_PIX_FMT_NV61M:	descr = "Y/VU 4:2:2 (N-C)"; break;
 --- a/drivers/staging/media/meson/vdec/vdec.h
 +++ b/drivers/staging/media/meson/vdec/vdec.h
-@@ -327,6 +327,12 @@
+@@ -327,6 +327,12 @@ struct amvdec_session {
  	void *priv;
  };
  
@@ -100,7 +100,7 @@ reads that same native layout directly.
  #endif
 --- a/drivers/staging/media/meson/vdec/vdec_platform.c
 +++ b/drivers/staging/media/meson/vdec/vdec_platform.c
-@@ -34,7 +34,8 @@
+@@ -34,7 +34,8 @@ static const struct amvdec_format vdec_f
  		.vdec_ops = &vdec_1_ops,
  		.codec_ops = &codec_h264_ops,
  		.firmware_path = "meson/vdec/meson6_h264.bin",
@@ -110,7 +110,7 @@ reads that same native layout directly.
  		.flags = V4L2_FMT_FLAG_COMPRESSED |
  			 V4L2_FMT_FLAG_DYN_RESOLUTION,
  	}, {
-@@ -46,7 +47,9 @@
+@@ -46,7 +47,9 @@ static const struct amvdec_format vdec_f
  		.vdec_ops = &vdec_1_ops,
  		.codec_ops = &codec_mpeg12_ops,
  		.firmware_path = "meson/vdec/meson6_mpeg12.bin",
@@ -121,7 +121,7 @@ reads that same native layout directly.
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
  	}, {
  		.pixfmt = V4L2_PIX_FMT_MPEG2,
-@@ -57,7 +60,9 @@
+@@ -57,7 +60,9 @@ static const struct amvdec_format vdec_f
  		.vdec_ops = &vdec_1_ops,
  		.codec_ops = &codec_mpeg12_ops,
  		.firmware_path = "meson/vdec/meson6_mpeg12.bin",
@@ -134,7 +134,7 @@ reads that same native layout directly.
  };
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
-@@ -316,6 +316,7 @@
+@@ -316,6 +316,7 @@ static int vdec_queue_setup(struct vb2_q
  		case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
  			switch (sess->pixfmt_cap) {
  			case V4L2_PIX_FMT_NV12M:
@@ -142,7 +142,7 @@ reads that same native layout directly.
  				if (*num_planes != 2 ||
  				    sizes[0] < output_size ||
  				    sizes[1] < output_size / 2)
-@@ -347,6 +348,7 @@
+@@ -347,6 +348,7 @@ static int vdec_queue_setup(struct vb2_q
  	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
  		switch (sess->pixfmt_cap) {
  		case V4L2_PIX_FMT_NV12M:
@@ -150,7 +150,7 @@ reads that same native layout directly.
  			sizes[0] = output_size;
  			sizes[1] = output_size / 2;
  			*num_planes = 2;
-@@ -684,7 +686,7 @@
+@@ -684,7 +686,7 @@ vdec_try_fmt_common(struct amvdec_sessio
  			pixmp->pixelformat = fmt_out->pixfmts_cap[0];
  
  		memset(pfmt[1].reserved, 0, sizeof(pfmt[1].reserved));
@@ -161,7 +161,7 @@ reads that same native layout directly.
  
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
-@@ -211,6 +211,7 @@
+@@ -211,6 +211,7 @@ int amvdec_set_canvases(struct amvdec_se
  
  		switch (pixfmt) {
  		case V4L2_PIX_FMT_NV12M:
@@ -169,7 +169,7 @@ reads that same native layout directly.
  			ret = set_canvas_nv12m(sess, &buf->vb.vb2_buf, width,
  					       height, reg_cur);
  			if (ret)
-@@ -287,6 +288,12 @@
+@@ -287,6 +288,12 @@ EXPORT_SYMBOL_GPL(amvdec_remove_ts);
  /*
   * Meson6: decoder-private picture planes (see struct amvdec_session).
   */
@@ -182,7 +182,7 @@ reads that same native layout directly.
  static dma_addr_t amvdec_pic_paddr(struct amvdec_session *sess,
  				   struct vb2_buffer *vb, unsigned int plane)
  {
-@@ -294,7 +301,7 @@
+@@ -294,7 +301,7 @@ static dma_addr_t amvdec_pic_paddr(struc
  	unsigned int idx = vb->index;
  	size_t size = vb2_plane_size(vb, plane);
  
@@ -191,7 +191,7 @@ reads that same native layout directly.
  		return vb2_dma_contig_plane_dma_addr(vb, plane);
  
  	if (sess->m6_vaddr[idx][plane] && sess->m6_size[idx][plane] != size) {
-@@ -455,6 +462,7 @@
+@@ -455,6 +462,7 @@ static void dst_buf_done(struct amvdec_s
  
  	switch (sess->pixfmt_cap) {
  	case V4L2_PIX_FMT_NV12M:
@@ -199,7 +199,7 @@ reads that same native layout directly.
  		vb2_set_plane_payload(&vbuf->vb2_buf, 0, output_size);
  		vb2_set_plane_payload(&vbuf->vb2_buf, 1, output_size / 2);
  		break;
-@@ -490,7 +498,7 @@
+@@ -490,7 +498,7 @@ static void dst_buf_done(struct amvdec_s
  	dev_dbg(dev, "Buffer %u done, ts = %llu, flags = %08X\n",
  		vbuf->vb2_buf.index, timestamp, flags);
  	vbuf->field = field;
@@ -210,7 +210,7 @@ reads that same native layout directly.
  
 --- a/drivers/staging/media/meson/vdec/vdec_1.c
 +++ b/drivers/staging/media/meson/vdec/vdec_1.c
-@@ -249,7 +249,7 @@
+@@ -249,7 +249,7 @@ stbuf:
  	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 1);
  
  	/* Enable 2-plane output */
@@ -221,7 +221,7 @@ reads that same native layout directly.
  		amvdec_clear_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));
 --- a/drivers/staging/media/meson/vdec/codec_h264.c
 +++ b/drivers/staging/media/meson/vdec/codec_h264.c
-@@ -604,7 +604,7 @@
+@@ -604,7 +604,7 @@ static bool codec_h264_watchdog(struct a
  	amvdec_write_dos(core, AV_SCRATCH_F,
  			 (amvdec_read_dos(core, AV_SCRATCH_F) & 0xffffff83) |
  			 BIT(4));
@@ -232,7 +232,7 @@ reads that same native layout directly.
  	amvdec_write_dos(core, ASSIST_MBOX1_CLR_REG, 1);
 --- a/drivers/staging/media/meson/vdec/codec_mpeg12.c
 +++ b/drivers/staging/media/meson/vdec/codec_mpeg12.c
-@@ -254,7 +254,7 @@
+@@ -254,7 +254,7 @@ static bool codec_mpeg12_watchdog(struct
  	amvdec_write_dos(core, MREG_ERROR_COUNT, 0);
  	amvdec_write_dos(core, MREG_FATAL_ERROR, 0);
  	amvdec_write_dos(core, MREG_WAIT_BUFFER, 0);

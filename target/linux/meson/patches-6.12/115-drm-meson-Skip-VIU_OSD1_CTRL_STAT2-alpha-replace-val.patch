@@ -18,11 +18,9 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_viu.c | 18 +++++++++++-------
  1 file changed, 11 insertions(+), 7 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_viu.c b/drivers/gpu/drm/meson/meson_viu.c
-index cd399b0b7..bdfa342c4 100644
 --- a/drivers/gpu/drm/meson/meson_viu.c
 +++ b/drivers/gpu/drm/meson/meson_viu.c
-@@ -448,13 +448,17 @@ void meson_viu_init(struct meson_drm *priv)
+@@ -448,13 +448,17 @@ void meson_viu_init(struct meson_drm *pr
  	writel_relaxed(reg, priv->io_base + _REG(VIU_OSD1_FIFO_CTRL_STAT));
  	writel_relaxed(reg, priv->io_base + _REG(VIU_OSD2_FIFO_CTRL_STAT));
  

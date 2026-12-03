@@ -11,7 +11,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
 
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -286,6 +286,14 @@
+@@ -286,6 +286,14 @@ static void meson_g12a_crtc_enable_osd1(
  
  static void meson_crtc_enable_vd1(struct meson_drm *priv)
  {
@@ -26,7 +26,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  	writel_bits_relaxed(VPP_VD1_PREBLEND | VPP_VD1_POSTBLEND |
  			    VPP_COLOR_MNG_ENABLE,
  			    VPP_VD1_PREBLEND | VPP_VD1_POSTBLEND |
-@@ -390,6 +398,8 @@
+@@ -390,6 +398,8 @@ void meson_crtc_irq(struct meson_drm *pr
  
  	/* Update the VD1 registers */
  	if (priv->viu.vd1_enabled && priv->viu.vd1_commit) {
@@ -35,7 +35,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  
  		if (priv->viu.vd1_afbc) {
  			writel_relaxed(priv->viu.vd1_afbc_head_addr,
-@@ -447,7 +457,7 @@
+@@ -447,7 +457,7 @@ void meson_crtc_irq(struct meson_drm *pr
  						    priv->viu.vd1_height2,
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
@@ -44,7 +44,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  				fallthrough;
  			case 2:
  				meson_canvas_config(priv->canvas,
-@@ -457,7 +467,7 @@
+@@ -457,7 +467,7 @@ void meson_crtc_irq(struct meson_drm *pr
  						    priv->viu.vd1_height1,
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
@@ -53,7 +53,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  				fallthrough;
  			case 1:
  				meson_canvas_config(priv->canvas,
-@@ -467,10 +477,12 @@
+@@ -467,10 +477,12 @@ void meson_crtc_irq(struct meson_drm *pr
  						    priv->viu.vd1_height0,
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
@@ -70,7 +70,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  		writel_relaxed(priv->viu.vd1_if0_gen_reg,
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
-@@ -224,4 +224,16 @@
+@@ -224,4 +224,16 @@ static inline int meson_vpu_is_compatibl
  	return priv->compat == family;
  }
  
@@ -97,7 +97,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  #define VD_URGENT_CHROMA		BIT(28)
  #define VD_URGENT_LUMA			BIT(27)
  #define VD_HOLD_LINES(lines)		FIELD_PREP(GENMASK(24, 19), lines)
-@@ -544,6 +545,15 @@
+@@ -544,6 +545,15 @@ static void meson_overlay_atomic_update(
  					    VD_HOLD_LINES(9) |
  					    VD_CHRO_RPT_LASTL_CTRL |
  					    VD_ENABLE;
@@ -113,7 +113,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  	}
  
  	/* Setup scaler params */
-@@ -753,6 +763,11 @@
+@@ -753,6 +763,11 @@ static const struct drm_plane_helper_fun
  static bool meson_overlay_format_mod_supported(struct drm_plane *plane,
  					       u32 format, u64 modifier)
  {
@@ -125,7 +125,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  	if (modifier == DRM_FORMAT_MOD_LINEAR &&
  	    format != DRM_FORMAT_YUV420_8BIT &&
  	    format != DRM_FORMAT_YUV420_10BIT)
-@@ -831,8 +846,30 @@
+@@ -831,8 +846,30 @@ static const uint64_t format_modifiers[]
  	DRM_FORMAT_MOD_INVALID,
  };
  
@@ -156,7 +156,7 @@ On Meson6/Meson8 (VPU_COMPATIBLE_M8):
  	struct meson_overlay *meson_overlay;
  	struct drm_plane *plane;
  
-@@ -848,9 +885,11 @@
+@@ -848,9 +885,11 @@ int meson_overlay_create(struct meson_dr
  
  	drm_universal_plane_init(priv->drm, plane, 0xFF,
  				 &meson_overlay_funcs,

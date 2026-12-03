@@ -21,8 +21,6 @@ TX: the "never seen on the bus" limit goes from 2 s to 1.5 s, below the
 the TX work also runs on system_highpri_wq, and a timeout is logged with
 the TX and RX state.
 
-diff --git a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
-index 11820bc..59717ca 100644
 --- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 @@ -66,8 +66,14 @@ struct meson_txc_hdmi {
@@ -42,7 +40,7 @@ index 11820bc..59717ca 100644
  	/* adapter enabled; the works check it instead of being cancelled sync */
  	bool				cec_on;
  	bool				cec_tx_pending;
-@@ -864,8 +870,23 @@ meson_txc_hdmi_bridge_mode_valid(struct drm_bridge *bridge,
+@@ -864,8 +870,23 @@ meson_txc_hdmi_bridge_mode_valid(struct
  #define CEC_RX_DONE			2
  #define CEC_RX_ERROR			3
  
@@ -68,7 +66,7 @@ index 11820bc..59717ca 100644
  
  #define CEC_LOGICAL_ADDR_VALID		BIT(4)
  
-@@ -875,7 +896,8 @@ meson_txc_hdmi_bridge_mode_valid(struct drm_bridge *bridge,
+@@ -875,7 +896,8 @@ meson_txc_hdmi_bridge_mode_valid(struct
  #define HDMI_CTRL_PORT_CEC_RESET	BIT(16)
  
  #define CEC_TX_POLL_MS			2
@@ -78,7 +76,7 @@ index 11820bc..59717ca 100644
  
  static unsigned int meson_txc_cec_read(struct meson_txc_hdmi *priv,
  				       unsigned int reg)
-@@ -954,8 +976,12 @@ static int meson_txc_cec_adap_enable(struct cec_adapter *adap, bool enable)
+@@ -954,8 +976,12 @@ static int meson_txc_cec_adap_enable(str
  	cancel_delayed_work(&priv->cec_rx_poll);
  	cancel_delayed_work(&priv->cec_tx_work);
  	priv->cec_tx_pending = false;
@@ -93,7 +91,7 @@ index 11820bc..59717ca 100644
  
  	if (!enable) {
  		regmap_write(priv->regmap, HDMI_OTHER_CTRL0,
-@@ -967,8 +993,8 @@ static int meson_txc_cec_adap_enable(struct cec_adapter *adap, bool enable)
+@@ -967,8 +993,8 @@ static int meson_txc_cec_adap_enable(str
  	meson_txc_cec_hw_reset(priv);
  
  	WRITE_ONCE(priv->cec_on, true);
@@ -104,7 +102,7 @@ index 11820bc..59717ca 100644
  
  	return 0;
  }
-@@ -1015,7 +1041,7 @@ static int meson_txc_cec_transmit(struct cec_adapter *adap, u8 attempts,
+@@ -1015,7 +1041,7 @@ static int meson_txc_cec_transmit(struct
  	 */
  	priv->cec_tx_min = jiffies + msecs_to_jiffies(msg->len * 24 + 5);
  	priv->cec_tx_deadline = jiffies + msecs_to_jiffies(CEC_TX_TIMEOUT_MS);
@@ -113,7 +111,7 @@ index 11820bc..59717ca 100644
  			 msecs_to_jiffies(CEC_TX_POLL_MS));
  
  	return 0;
-@@ -1050,11 +1076,16 @@ static void meson_txc_cec_tx_work(struct work_struct *work)
+@@ -1050,11 +1076,16 @@ static void meson_txc_cec_tx_work(struct
  		tx_status = stat == CEC_TX_DONE ? CEC_TX_STATUS_OK :
  						  CEC_TX_STATUS_NACK;
  	} else if (time_before(jiffies, priv->cec_tx_deadline)) {
@@ -132,7 +130,7 @@ index 11820bc..59717ca 100644
  		meson_txc_cec_write(priv, CEC_TX_MSG_CMD, CEC_TX_ABORT);
  		tx_status = stat == CEC_TX_BUSY ? CEC_TX_STATUS_ARB_LOST :
  						   CEC_TX_STATUS_LOW_DRIVE;
-@@ -1073,32 +1104,38 @@ static void meson_txc_cec_tx_work(struct work_struct *work)
+@@ -1073,32 +1104,38 @@ static void meson_txc_cec_tx_work(struct
   * adapter was reset (20.11: no CEC interrupt for minutes after boot, LA
   * right, TV input switches and remote ignored, Kodi restart fixed it).
   * IDLE/BUSY are not acknowledged: BUSY is a frame still on the bus.
@@ -184,7 +182,7 @@ index 11820bc..59717ca 100644
  		}
  
  		if (stat != CEC_RX_DONE) {
-@@ -1110,11 +1147,11 @@ static void meson_txc_cec_rx(struct meson_txc_hdmi *priv)
+@@ -1110,11 +1147,11 @@ static void meson_txc_cec_rx(struct meso
  			if (meson_txc_cec_read(priv, CEC_RX_NUM_MSG) >= num) {
  				/*
  				 * Hardware ignores ACK_CURRENT when wedged in
@@ -199,7 +197,7 @@ index 11820bc..59717ca 100644
  			}
  			mutex_unlock(&priv->cec_rx_lock);
  			continue;
-@@ -1134,83 +1171,113 @@ static void meson_txc_cec_rx(struct meson_txc_hdmi *priv)
+@@ -1134,83 +1171,113 @@ static void meson_txc_cec_rx(struct meso
  
  		/* takes adap->lock: outside cec_rx_lock */
  		cec_received_msg(priv->cec_adap, &msg);
@@ -234,10 +232,7 @@ index 11820bc..59717ca 100644
  
 -	stat = meson_txc_cec_read(priv, CEC_RX_MSG_STATUS);
 -	num = meson_txc_cec_read(priv, CEC_RX_NUM_MSG);
-+	/* statistics only, a race here just miscounts one frame */
-+	irq = READ_ONCE(priv->cec_rx_irq);
-+	WRITE_ONCE(priv->cec_rx_irq, false);
- 
+-
 -	/*
 -	 * BUSY is a frame on the bus, at most ~0.45 s. BUSY with frames
 -	 * counted over three checks (> 2 s) is a stuck receiver: drop the
@@ -248,6 +243,10 @@ index 11820bc..59717ca 100644
 -		if (++priv->cec_rx_busy_polls >= 3) {
 -			pr_info_ratelimited("meson6-hdmi-cec: RX busy for %u s with %u frames, dropping one\n",
 -					    priv->cec_rx_busy_polls, num);
++	/* statistics only, a race here just miscounts one frame */
++	irq = READ_ONCE(priv->cec_rx_irq);
++	WRITE_ONCE(priv->cec_rx_irq, false);
++
 +	switch (meson_txc_cec_rx(priv, &frames)) {
 +	case MESON_CEC_RX_EMPTY:
 +		priv->cec_rx_on_bus = false;
@@ -361,7 +360,7 @@ index 11820bc..59717ca 100644
  }
  
  static irqreturn_t meson_txc_cec_irq_thread(int irq, void *data)
-@@ -1234,10 +1301,12 @@ static irqreturn_t meson_txc_cec_irq_thread(int irq, void *data)
+@@ -1234,10 +1301,12 @@ static irqreturn_t meson_txc_cec_irq_thr
  	udelay(100);
  
  	if (priv->cec_tx_pending)

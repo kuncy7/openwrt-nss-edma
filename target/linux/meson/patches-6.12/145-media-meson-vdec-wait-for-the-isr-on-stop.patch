@@ -21,9 +21,9 @@ FFmpeg also opens the decoder once while probing the stream, with a
 in esparser_pad_start_code() and each one waited for the parser timeout.
 Give OUTPUT buffers at least 512 KiB.
 
---- a/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 18:03:57.551473200 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 19:03:19.969348700 +0100
-@@ -507,6 +507,19 @@
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -507,6 +507,19 @@ static void vdec_stop_streaming(struct v
  	struct amvdec_core *core = sess->core;
  	struct vb2_v4l2_buffer *buf;
  
@@ -43,7 +43,7 @@ Give OUTPUT buffers at least 512 KiB.
  	cancel_delayed_work_sync(&sess->drain_work);
  	vdec_reset_drain(sess);
  
-@@ -544,6 +557,8 @@
+@@ -544,6 +557,8 @@ static void vdec_stop_streaming(struct v
  
  		sess->streamon_cap = 0;
  	}
@@ -52,7 +52,7 @@ Give OUTPUT buffers at least 512 KiB.
  }
  
  static int vdec_vb2_buf_prepare(struct vb2_buffer *vb)
-@@ -634,6 +649,13 @@
+@@ -634,6 +649,13 @@ vdec_try_fmt_common(struct amvdec_sessio
  	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
  		if (!pfmt[0].sizeimage)
  			pfmt[0].sizeimage = sess->src_buffer_size;
@@ -66,7 +66,7 @@ Give OUTPUT buffers at least 512 KiB.
  		pfmt[0].bytesperline = 0;
  		pixmp->num_planes = 1;
  	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
-@@ -1082,7 +1104,10 @@
+@@ -1082,7 +1104,10 @@ static const struct v4l2_file_operations
  static irqreturn_t vdec_isr(int irq, void *data)
  {
  	struct amvdec_core *core = data;
@@ -78,7 +78,7 @@ Give OUTPUT buffers at least 512 KiB.
  
  	sess->last_irq_jiffies = get_jiffies_64();
  
-@@ -1092,7 +1117,10 @@
+@@ -1092,7 +1117,10 @@ static irqreturn_t vdec_isr(int irq, voi
  static irqreturn_t vdec_threaded_isr(int irq, void *data)
  {
  	struct amvdec_core *core = data;
@@ -90,7 +90,7 @@ Give OUTPUT buffers at least 512 KiB.
  
  	return sess->fmt_out->codec_ops->threaded_isr(sess);
  }
-@@ -1188,6 +1216,7 @@
+@@ -1188,6 +1216,7 @@ static int vdec_probe(struct platform_de
  	if (irq < 0)
  		return irq;
  
@@ -98,9 +98,9 @@ Give OUTPUT buffers at least 512 KiB.
  	ret = devm_request_threaded_irq(core->dev, irq, vdec_isr,
  					vdec_threaded_isr, IRQF_ONESHOT,
  					"vdec", core);
---- a/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 18:03:57.698477500 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 19:03:19.967348100 +0100
-@@ -91,6 +91,7 @@
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -91,6 +91,7 @@ struct amvdec_core {
  
  	struct amvdec_session *cur_sess;
  	struct mutex lock;
@@ -108,7 +108,7 @@ Give OUTPUT buffers at least 512 KiB.
  };
  
  /**
-@@ -294,6 +295,8 @@
+@@ -294,6 +295,8 @@ struct amvdec_session {
  	spinlock_t ts_spinlock; /* timestamp list lock */
  
  	u64 last_irq_jiffies;

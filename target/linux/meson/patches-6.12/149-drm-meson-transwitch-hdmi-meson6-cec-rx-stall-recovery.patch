@@ -24,9 +24,9 @@ Stop the works through a cec_on flag and a plain cancel_delayed_work();
 the sync cancel stays in .remove() after cec_unregister_adapter().
 Review by Gemini found the deadlock and the multi-frame case.
 
---- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-20 08:46:19.225769900 +0100
-+++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-20 09:00:40.734458000 +0100
-@@ -64,6 +64,11 @@
+--- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
+@@ -64,6 +64,11 @@ struct meson_txc_hdmi {
  	unsigned long			cec_tx_min;
  	unsigned long			cec_irq_window;
  	unsigned int			cec_irq_count;
@@ -38,7 +38,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  	bool				cec_tx_pending;
  	bool				cec_tx_seen_busy;
  
-@@ -852,7 +857,13 @@
+@@ -852,7 +857,13 @@ meson_txc_hdmi_bridge_mode_valid(struct
  #define CEC_RX_ACK_CURRENT		1
  #define CEC_RX_DISABLE			2
  
@@ -52,7 +52,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  
  #define CEC_LOGICAL_ADDR_VALID		BIT(4)
  
-@@ -898,8 +909,19 @@
+@@ -898,8 +909,19 @@ static int meson_txc_cec_adap_enable(str
  {
  	struct meson_txc_hdmi *priv = cec_get_drvdata(adap);
  
@@ -73,7 +73,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  
  	if (!enable) {
  		regmap_write(priv->regmap, HDMI_OTHER_CTRL0,
-@@ -926,6 +948,10 @@
+@@ -926,6 +948,10 @@ static int meson_txc_cec_adap_enable(str
  
  	meson_txc_cec_clear(priv);
  
@@ -84,7 +84,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  	return 0;
  }
  
-@@ -984,7 +1010,7 @@
+@@ -984,7 +1010,7 @@ static void meson_txc_cec_tx_work(struct
  	unsigned int stat;
  	u8 tx_status;
  
@@ -93,7 +93,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  		return;
  
  	/*
-@@ -1020,11 +1046,91 @@
+@@ -1020,11 +1046,91 @@ static void meson_txc_cec_tx_work(struct
  	cec_transmit_attempt_done(priv->cec_adap, tx_status);
  }
  
@@ -187,7 +187,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  
  	/*
  	 * Safety net: an interrupt storm (seen at ~72000/s) must not keep a
-@@ -1045,28 +1151,8 @@
+@@ -1045,28 +1151,8 @@ static irqreturn_t meson_txc_cec_irq_thr
  	if (priv->cec_tx_pending)
  		mod_delayed_work(system_wq, &priv->cec_tx_work, 0);
  
@@ -218,7 +218,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  
  	return IRQ_HANDLED;
  }
-@@ -1086,6 +1172,8 @@
+@@ -1086,6 +1172,8 @@ static int meson_txc_cec_init(struct mes
  		return 0;
  
  	INIT_DELAYED_WORK(&priv->cec_tx_work, meson_txc_cec_tx_work);
@@ -227,7 +227,7 @@ Review by Gemini found the deadlock and the multi-frame case.
  
  	priv->cec_adap = cec_allocate_adapter(&meson_txc_cec_ops, priv,
  					      "meson6-hdmi-cec",
-@@ -1839,6 +1927,8 @@
+@@ -1839,6 +1927,8 @@ static void meson_txc_hdmi_remove(struct
  
  	if (priv->cec_adap) {
  		cec_unregister_adapter(priv->cec_adap);

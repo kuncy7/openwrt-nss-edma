@@ -1,6 +1,6 @@
 --- a/drivers/clk/meson/Kconfig
 +++ b/drivers/clk/meson/Kconfig
-@@ -52,6 +52,19 @@
+@@ -52,6 +52,19 @@ config COMMON_CLK_MESON_CPU_DYNDIV
  	tristate
  	select COMMON_CLK_MESON_REGMAP
  
@@ -22,7 +22,7 @@
  	depends on ARM
 --- a/drivers/clk/meson/Makefile
 +++ b/drivers/clk/meson/Makefile
-@@ -24,6 +24,7 @@
+@@ -24,6 +24,7 @@ obj-$(CONFIG_COMMON_CLK_C3_PLL) += c3-pl
  obj-$(CONFIG_COMMON_CLK_C3_PERIPHERALS) += c3-peripherals.o
  obj-$(CONFIG_COMMON_CLK_GXBB) += gxbb.o gxbb-aoclk.o
  obj-$(CONFIG_COMMON_CLK_G12A) += g12a.o g12a-aoclk.o

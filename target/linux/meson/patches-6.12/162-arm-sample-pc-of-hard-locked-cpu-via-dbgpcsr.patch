@@ -22,10 +22,9 @@ cpu_v7_do_idle; ffffffff means NIDEN is off). Cortex-A9 samples the last
 committed instruction without an offset (an idle CPU reads as the dsb at
 cpu_v7_do_idle+0, checked against vmlinux on Meson6).
 
-diff -ruN a/arch/arm/Kconfig.debug b/arch/arm/Kconfig.debug
 --- a/arch/arm/Kconfig.debug
 +++ b/arch/arm/Kconfig.debug
-@@ -90,6 +90,22 @@
+@@ -90,6 +90,22 @@ config BACKTRACE_VERBOSE
  	  In most cases, say N here, unless you are intending to debug the
  	  kernel and have access to the kernel binary image.
  
@@ -48,10 +47,9 @@ diff -ruN a/arch/arm/Kconfig.debug b/arch/arm/Kconfig.debug
  config DEBUG_USER
  	bool "Verbose user fault messages"
  	help
-diff -ruN a/arch/arm/kernel/Makefile b/arch/arm/kernel/Makefile
 --- a/arch/arm/kernel/Makefile
 +++ b/arch/arm/kernel/Makefile
-@@ -72,6 +72,7 @@
+@@ -72,6 +72,7 @@ obj-$(CONFIG_OF)		+= devtree.o
  obj-$(CONFIG_CRASH_DUMP)	+= crash_dump.o
  obj-$(CONFIG_SWP_EMULATE)	+= swp_emulate.o
  obj-$(CONFIG_HAVE_HW_BREAKPOINT)	+= hw_breakpoint.o
@@ -59,8 +57,7 @@ diff -ruN a/arch/arm/kernel/Makefile b/arch/arm/kernel/Makefile
  
  obj-$(CONFIG_CPU_XSCALE)	+= xscale-cp0.o
  obj-$(CONFIG_CPU_XSC3)		+= xscale-cp0.o
-diff -ruN a/arch/arm/kernel/lockup_pcsr.c b/arch/arm/kernel/lockup_pcsr.c
---- a/arch/arm/kernel/lockup_pcsr.c
+--- /dev/null
 +++ b/arch/arm/kernel/lockup_pcsr.c
 @@ -0,0 +1,293 @@
 +// SPDX-License-Identifier: GPL-2.0
@@ -356,10 +353,9 @@ diff -ruN a/arch/arm/kernel/lockup_pcsr.c b/arch/arm/kernel/lockup_pcsr.c
 +	return 0;
 +}
 +late_initcall(pcsr_init);
-diff -ruN a/include/linux/nmi.h b/include/linux/nmi.h
 --- a/include/linux/nmi.h
 +++ b/include/linux/nmi.h
-@@ -97,6 +97,7 @@
+@@ -97,6 +97,7 @@ static inline void arch_touch_nmi_watchd
  #if defined(CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER)
  void watchdog_hardlockup_touch_cpu(unsigned int cpu);
  void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs);
@@ -367,10 +363,9 @@ diff -ruN a/include/linux/nmi.h b/include/linux/nmi.h
  #endif
  
  #if defined(CONFIG_HARDLOCKUP_DETECTOR_PERF)
-diff -ruN a/kernel/watchdog.c b/kernel/watchdog.c
 --- a/kernel/watchdog.c
 +++ b/kernel/watchdog.c
-@@ -153,6 +153,14 @@
+@@ -153,6 +153,14 @@ static void watchdog_hardlockup_kick(voi
  	watchdog_buddy_check_hardlockup(new_interrupts);
  }
  
@@ -385,7 +380,7 @@ diff -ruN a/kernel/watchdog.c b/kernel/watchdog.c
  void watchdog_hardlockup_check(unsigned int cpu, struct pt_regs *regs)
  {
  	if (per_cpu(watchdog_hardlockup_touched, cpu)) {
-@@ -204,6 +212,7 @@
+@@ -204,6 +212,7 @@ void watchdog_hardlockup_check(unsigned
  			printk_cpu_sync_put_irqrestore(flags);
  		} else {
  			printk_cpu_sync_put_irqrestore(flags);

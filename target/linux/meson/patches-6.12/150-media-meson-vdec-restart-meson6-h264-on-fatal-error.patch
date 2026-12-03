@@ -24,8 +24,8 @@ Restart limited to once per session and each step logged: on
 2026-11-20 the box stopped answering right after the first restart
 (kernel with the copy still in the RT interrupt thread); cause unknown.
 
---- a/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 23:33:26.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-20 13:25:40.449505900 +0100
+--- a/drivers/staging/media/meson/vdec/codec_h264.c
++++ b/drivers/staging/media/meson/vdec/codec_h264.c
 @@ -5,6 +5,7 @@
   */
  
@@ -34,7 +34,7 @@ Restart limited to once per session and each step logged: on
  #include <media/v4l2-mem2mem.h>
  #include <media/videobuf2-dma-contig.h>
  
-@@ -147,6 +148,10 @@
+@@ -147,6 +148,10 @@ struct codec_h264 {
  	u32 max_refs;
  	/* Meson6: level_idc from AV_SCRATCH_A at the source change */
  	u32 level_idc;
@@ -45,7 +45,7 @@ Restart limited to once per session and each step logged: on
  };
  
  /*
-@@ -386,6 +391,13 @@
+@@ -386,6 +391,13 @@ static void codec_h264_resume(struct amv
  	mb_height = ALIGN(h264->mb_height, 4);
  	mb_total = mb_width * mb_height;
  
@@ -59,7 +59,7 @@ Restart limited to once per session and each step logged: on
  	h264->ref_size = mb_total * MB_MV_SIZE * h264->max_refs;
  	h264->ref_vaddr = dma_alloc_coherent(core->dev, h264->ref_size,
  					     &h264->ref_paddr, GFP_KERNEL);
-@@ -525,6 +537,86 @@
+@@ -525,6 +537,86 @@ static void codec_h264_frames_ready(stru
  	}
  }
  
@@ -146,7 +146,7 @@ Restart limited to once per session and each step logged: on
  static irqreturn_t codec_h264_threaded_isr(struct amvdec_session *sess)
  {
  	struct amvdec_core *core = sess->core;
-@@ -544,6 +636,8 @@
+@@ -544,6 +636,8 @@ static irqreturn_t codec_h264_threaded_i
  		break;
  	case CMD_FATAL_ERROR:
  		dev_err(core->dev, "H.264 decoder fatal error\n");
@@ -155,7 +155,7 @@ Restart limited to once per session and each step logged: on
  		goto abort;
  	case CMD_BAD_WIDTH:
  		size = (amvdec_read_dos(core, AV_SCRATCH_1) + 1) * 16;
-@@ -616,5 +710,6 @@
+@@ -616,5 +710,6 @@ struct amvdec_codec_ops codec_h264_ops =
  	.recycle = codec_h264_recycle,
  	.eos_sequence = codec_h264_eos_sequence,
  	.starved = codec_h264_starved,

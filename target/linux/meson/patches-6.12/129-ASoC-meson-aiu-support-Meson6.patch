@@ -15,8 +15,6 @@ Subject: [PATCH] ASoC: meson: aiu: support Meson6
  sound/soc/meson/aiu.h      |  1 +
  4 files changed, 99 insertions(+), 5 deletions(-)
 
-diff --git a/sound/soc/meson/aiu-fifo.c b/sound/soc/meson/aiu-fifo.c
-index b222bde1f..b70eaa502 100644
 --- a/sound/soc/meson/aiu-fifo.c
 +++ b/sound/soc/meson/aiu-fifo.c
 @@ -6,6 +6,7 @@
@@ -27,7 +25,7 @@ index b222bde1f..b70eaa502 100644
  #include <sound/pcm_params.h>
  #include <sound/soc.h>
  #include <sound/soc-dai.h>
-@@ -55,19 +56,69 @@ static void aiu_fifo_enable(struct snd_soc_dai *dai, bool enable)
+@@ -55,19 +56,69 @@ static void aiu_fifo_enable(struct snd_s
  				      en_mask, enable ? en_mask : 0);
  }
  
@@ -97,7 +95,7 @@ index b222bde1f..b70eaa502 100644
  		break;
  	default:
  		return -EINVAL;
-@@ -157,6 +208,14 @@ int aiu_fifo_startup(struct snd_pcm_substream *substream,
+@@ -157,6 +208,14 @@ int aiu_fifo_startup(struct snd_pcm_subs
  	if (ret)
  		return ret;
  
@@ -112,7 +110,7 @@ index b222bde1f..b70eaa502 100644
  	ret = request_irq(fifo->irq, aiu_fifo_isr, 0, dev_name(dai->dev),
  			  substream);
  	if (ret)
-@@ -170,7 +229,12 @@ void aiu_fifo_shutdown(struct snd_pcm_substream *substream,
+@@ -170,7 +229,12 @@ void aiu_fifo_shutdown(struct snd_pcm_su
  {
  	struct aiu_fifo *fifo = snd_soc_dai_dma_data_get_playback(dai);
  
@@ -126,8 +124,6 @@ index b222bde1f..b70eaa502 100644
  	clk_disable_unprepare(fifo->pclk);
  }
  
-diff --git a/sound/soc/meson/aiu-fifo.h b/sound/soc/meson/aiu-fifo.h
-index b02cfcc4d..0336cd565 100644
 --- a/sound/soc/meson/aiu-fifo.h
 +++ b/sound/soc/meson/aiu-fifo.h
 @@ -16,6 +16,10 @@ struct snd_pcm_substream;
@@ -156,11 +152,9 @@ index b02cfcc4d..0336cd565 100644
  };
  
  int aiu_fifo_dai_probe(struct snd_soc_dai *dai);
-diff --git a/sound/soc/meson/aiu.c b/sound/soc/meson/aiu.c
-index f2890111c..ded09739b 100644
 --- a/sound/soc/meson/aiu.c
 +++ b/sound/soc/meson/aiu.c
-@@ -270,12 +270,13 @@ static int aiu_probe(struct platform_device *pdev)
+@@ -270,12 +270,13 @@ static int aiu_probe(struct platform_dev
  		return PTR_ERR(map);
  	}
  
@@ -178,7 +172,7 @@ index f2890111c..ded09739b 100644
  		return aiu->spdif.irq;
  
  	ret = aiu_clk_get(dev);
-@@ -291,6 +292,10 @@ static int aiu_probe(struct platform_device *pdev)
+@@ -291,6 +292,10 @@ static int aiu_probe(struct platform_dev
  		return ret;
  	}
  
@@ -189,7 +183,7 @@ index f2890111c..ded09739b 100644
  	/* Register the hdmi codec control component */
  	ret = aiu_hdmi_ctrl_register_component(dev);
  	if (ret) {
-@@ -334,7 +339,19 @@ static const struct aiu_platform_data aiu_meson8_pdata = {
+@@ -334,7 +339,19 @@ static const struct aiu_platform_data ai
  	.has_clk_ctrl_more_i2s_div = false,
  };
  
@@ -209,8 +203,6 @@ index f2890111c..ded09739b 100644
  	{ .compatible = "amlogic,aiu-gxbb", .data = &aiu_gxbb_pdata },
  	{ .compatible = "amlogic,aiu-gxl", .data = &aiu_gxl_pdata },
  	{ .compatible = "amlogic,aiu-meson8", .data = &aiu_meson8_pdata },
-diff --git a/sound/soc/meson/aiu.h b/sound/soc/meson/aiu.h
-index 0f94c8bf6..d2cb65f5d 100644
 --- a/sound/soc/meson/aiu.h
 +++ b/sound/soc/meson/aiu.h
 @@ -30,6 +30,7 @@ struct aiu_interface {

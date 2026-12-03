@@ -14,11 +14,9 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_venc.c | 11 +++++++---
  2 files changed, 27 insertions(+), 19 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index f59452e8f..e9566de7e 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
-@@ -220,24 +220,27 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -220,24 +220,27 @@ static int meson_drv_bind_master(struct
  
  	priv->io_base = regs;
  
@@ -62,11 +60,9 @@ index f59452e8f..e9566de7e 100644
  	}
  
  	priv->canvas = meson_canvas_get(dev);
-diff --git a/drivers/gpu/drm/meson/meson_venc.c b/drivers/gpu/drm/meson/meson_venc.c
-index 5efd7a298..805751b9e 100644
 --- a/drivers/gpu/drm/meson/meson_venc.c
 +++ b/drivers/gpu/drm/meson/meson_venc.c
-@@ -1953,12 +1953,16 @@ void meson_venc_enable_vsync(struct meson_drm *priv)
+@@ -1953,12 +1953,16 @@ void meson_venc_enable_vsync(struct meso
  		writel_relaxed(VENC_INTCTRL_ENCI_LNRST_INT_EN,
  			       priv->io_base + _REG(VENC_INTCTRL));
  	}
@@ -85,7 +81,7 @@ index 5efd7a298..805751b9e 100644
  	writel_relaxed(0, priv->io_base + _REG(VENC_INTCTRL));
  }
  
-@@ -1968,7 +1972,8 @@ void meson_venc_init(struct meson_drm *priv)
+@@ -1968,7 +1972,8 @@ void meson_venc_init(struct meson_drm *p
  	writel_relaxed(0xff, priv->io_base + _REG(VENC_VDAC_SETTING));
  
  	/* Disable HDMI PHY */

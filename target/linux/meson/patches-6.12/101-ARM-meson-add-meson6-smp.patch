@@ -1,6 +1,6 @@
 --- a/arch/arm/mach-meson/platsmp.c
 +++ b/arch/arm/mach-meson/platsmp.c
-@@ -410,6 +410,69 @@
+@@ -410,6 +410,69 @@ static int meson8b_smp_cpu_kill(unsigned
  }
  #endif
  
@@ -70,7 +70,7 @@
  static struct smp_operations meson8_smp_ops __initdata = {
  	.smp_prepare_cpus	= meson8_smp_prepare_cpus,
  	.smp_boot_secondary	= meson8_smp_boot_secondary,
-@@ -430,3 +493,4 @@
+@@ -430,3 +493,4 @@ static struct smp_operations meson8b_smp
  
  CPU_METHOD_OF_DECLARE(meson8_smp, "amlogic,meson8-smp", &meson8_smp_ops);
  CPU_METHOD_OF_DECLARE(meson8b_smp, "amlogic,meson8b-smp", &meson8b_smp_ops);

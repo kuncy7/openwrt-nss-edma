@@ -11,7 +11,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
 
 --- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
-@@ -72,6 +72,7 @@
+@@ -72,6 +72,7 @@ struct meson_txc_hdmi {
  	bool				cec_on;
  	bool				cec_tx_pending;
  	bool				cec_tx_seen_busy;
@@ -19,7 +19,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
  
  	struct drm_bridge		bridge;
  	struct drm_bridge		*next_bridge;
-@@ -906,6 +907,37 @@
+@@ -906,6 +907,37 @@ static void meson_txc_cec_clear(struct m
  	meson_txc_cec_write(priv, CEC_TX_MSG_CMD, CEC_TX_NO_OP);
  }
  
@@ -57,7 +57,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
  static int meson_txc_cec_adap_enable(struct cec_adapter *adap, bool enable)
  {
  	struct meson_txc_hdmi *priv = cec_get_drvdata(adap);
-@@ -931,24 +963,8 @@
+@@ -931,24 +963,8 @@ static int meson_txc_cec_adap_enable(str
  		return 0;
  	}
  
@@ -84,7 +84,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
  
  	WRITE_ONCE(priv->cec_on, true);
  	schedule_delayed_work(&priv->cec_rx_poll,
-@@ -961,6 +977,7 @@
+@@ -961,6 +977,7 @@ static int meson_txc_cec_log_addr(struct
  {
  	struct meson_txc_hdmi *priv = cec_get_drvdata(adap);
  
@@ -92,7 +92,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
  	meson_txc_cec_write(priv, CEC_LOGICAL_ADDR0, 0);
  	meson_txc_cec_clear(priv);
  
-@@ -1085,11 +1102,20 @@
+@@ -1085,11 +1102,20 @@ static void meson_txc_cec_rx(struct meso
  		}
  
  		if (stat != CEC_RX_DONE) {
@@ -114,7 +114,7 @@ saved CEC_LOGICAL_ADDR0 mask so TV remote input recovers automatically.
  			mutex_unlock(&priv->cec_rx_lock);
  			continue;
  		}
-@@ -1154,6 +1180,28 @@
+@@ -1154,6 +1180,28 @@ static void meson_txc_cec_rx_poll(struct
  			pr_info_ratelimited("meson6-hdmi-cec: RX status %u, %u frames without interrupt, recovering\n",
  					    stat, num);
  			meson_txc_cec_rx(priv);

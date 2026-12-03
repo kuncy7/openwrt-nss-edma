@@ -16,10 +16,9 @@ returns an empty LAST buffer (plus V4L2_EVENT_EOS) when the decoder has
 been idle for 300 ms after the EOS sequence without a LAST picture.
 DEC_CMD_START, STREAMON and STREAMOFF reset the drain state.
 
-diff -urN a/drivers/staging/media/meson/vdec/esparser.c b/drivers/staging/media/meson/vdec/esparser.c
---- a/drivers/staging/media/meson/vdec/esparser.c	2026-11-19 07:34:08.927821494 +0000
-+++ b/drivers/staging/media/meson/vdec/esparser.c	2026-11-19 07:34:08.930230514 +0000
-@@ -383,6 +383,29 @@
+--- a/drivers/staging/media/meson/vdec/esparser.c
++++ b/drivers/staging/media/meson/vdec/esparser.c
+@@ -383,6 +383,29 @@ void esparser_queue_all_src(struct work_
  		if (esparser_queue(sess, &buf->vb) < 0)
  			break;
  	}
@@ -49,9 +48,8 @@ diff -urN a/drivers/staging/media/meson/vdec/esparser.c b/drivers/staging/media/
  	mutex_unlock(&sess->lock);
  }
  
-diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
---- a/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 07:34:08.927754139 +0000
-+++ b/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 07:34:08.934511435 +0000
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
 @@ -23,6 +23,7 @@
  #include "vdec.h"
  #include "esparser.h"
@@ -60,7 +58,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  
  struct dummy_buf {
  	struct vb2_v4l2_buffer vb;
-@@ -104,6 +105,77 @@
+@@ -104,6 +105,77 @@ disable_dos_parser:
  	return ret;
  }
  
@@ -138,7 +136,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  static void vdec_wait_inactive(struct amvdec_session *sess)
  {
  	/* We consider 50ms with no IRQ to be inactive. */
-@@ -332,6 +404,7 @@
+@@ -332,6 +404,7 @@ static int vdec_start_streaming(struct v
  	}
  
  	sess->should_stop = 0;
@@ -146,7 +144,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  	sess->keyframe_found = 0;
  	sess->last_offset = 0;
  	sess->wrap_count = 0;
-@@ -410,6 +483,9 @@
+@@ -410,6 +483,9 @@ static void vdec_stop_streaming(struct v
  	struct amvdec_core *core = sess->core;
  	struct vb2_v4l2_buffer *buf;
  
@@ -156,7 +154,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  	if (sess->status == STATUS_RUNNING ||
  	    sess->status == STATUS_INIT ||
  	    (sess->status == STATUS_NEEDS_RESUME &&
-@@ -741,6 +817,8 @@
+@@ -741,6 +817,8 @@ vdec_decoder_cmd(struct file *file, void
  	if (cmd->cmd == V4L2_DEC_CMD_START) {
  		v4l2_m2m_clear_state(sess->m2m_ctx);
  		sess->should_stop = 0;
@@ -165,7 +163,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  		return 0;
  	}
  
-@@ -750,19 +828,18 @@
+@@ -750,19 +828,18 @@ vdec_decoder_cmd(struct file *file, void
  
  	dev_dbg(dev, "Received V4L2_DEC_CMD_STOP\n");
  
@@ -191,7 +189,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  	}
  
  	return ret;
-@@ -929,6 +1006,7 @@
+@@ -929,6 +1006,7 @@ static int vdec_open(struct file *file)
  	INIT_LIST_HEAD(&sess->timestamps);
  	INIT_LIST_HEAD(&sess->bufs_recycle);
  	INIT_WORK(&sess->esparser_queue_work, esparser_queue_all_src);
@@ -199,10 +197,9 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  	mutex_init(&sess->lock);
  	mutex_init(&sess->bufs_recycle_lock);
  	spin_lock_init(&sess->ts_spinlock);
-diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
---- a/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 07:34:08.927669169 +0000
-+++ b/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 07:34:08.935008921 +0000
-@@ -206,6 +206,13 @@
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -206,6 +206,13 @@ enum amvdec_status {
   * @sequence_out: output sequence counter
   * @should_stop: flag set if userspace signaled EOS via command
   *		 or empty buffer
@@ -216,7 +213,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meso
   * @keyframe_found: flag set once a keyframe has been parsed
   * @num_dst_bufs: number of destination buffers
   * @changed_format: the format changed
-@@ -226,6 +233,9 @@
+@@ -226,6 +233,9 @@ enum amvdec_status {
   * @status: current decoding status
   * @priv: codec private data
   */
@@ -226,7 +223,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meso
  struct amvdec_session {
  	struct amvdec_core *core;
  
-@@ -255,6 +265,11 @@
+@@ -255,6 +265,11 @@ struct amvdec_session {
  	unsigned int streamon_cap, streamon_out;
  	unsigned int sequence_cap, sequence_out;
  	unsigned int should_stop;
@@ -238,10 +235,9 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meso
  	unsigned int keyframe_found;
  	unsigned int num_dst_bufs;
  	unsigned int changed_format;
-diff -urN a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
---- a/drivers/staging/media/meson/vdec/vdec_helpers.c	2026-11-19 07:34:08.927880463 +0000
-+++ b/drivers/staging/media/meson/vdec/vdec_helpers.c	2026-11-19 07:34:08.929710885 +0000
-@@ -420,6 +420,7 @@
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.c
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
+@@ -420,6 +420,7 @@ static void dst_buf_done(struct amvdec_s
  			sess->sequence_cap - 1);
  		v4l2_event_queue_fh(&sess->fh, &ev);
  		vbuf->flags |= V4L2_BUF_FLAG_LAST;

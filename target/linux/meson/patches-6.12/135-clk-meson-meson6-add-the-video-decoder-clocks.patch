@@ -11,11 +11,9 @@ fclk_div5), divider in bits 6..0, gate in bit 8.
  drivers/clk/meson/meson6.c | 77 ++++++++++++++++++++++++++++++++++++++
  1 file changed, 77 insertions(+)
 
-diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
-index 197ac90f8..843e865b7 100644
 --- a/drivers/clk/meson/meson6.c
 +++ b/drivers/clk/meson/meson6.c
-@@ -59,6 +59,7 @@
+@@ -62,6 +62,7 @@
  #define HHI_MPLL_CNTL			0x280
  #define HHI_GEN_CLK_CNTL2		0x22c
  #define HHI_MALI_CLK_CNTL		0x1b0
@@ -23,7 +21,7 @@ index 197ac90f8..843e865b7 100644
  
  /* not part of the Meson8b binding: clock output 3 (32kHz for Wi-Fi modules) */
  #define MESON6_CLKID_CLK_OUT3		250
-@@ -1831,6 +1832,71 @@ static struct clk_regmap meson6_mali_0 = {
+@@ -1869,6 +1870,71 @@ static struct clk_regmap meson6_mali_0 =
  	},
  };
  
@@ -95,7 +93,7 @@ index 197ac90f8..843e865b7 100644
  /* clocks which are not exposed through the DT binding, parents first */
  static struct clk_hw *meson6_internal_hws[] = {
  	&meson6_fixed_pll_dco.hw,
-@@ -1891,6 +1957,12 @@ static struct clk_hw *meson6_hw_clks[] = {
+@@ -1929,6 +1995,12 @@ static struct clk_hw *meson6_hw_clks[] =
  	[CLKID_MALI_0_DIV]		= &meson6_mali_0_div.hw,
  	[CLKID_MALI_0]			= &meson6_mali_0.hw,
  	[CLKID_MALI]			= &meson6_mali_0.hw,
@@ -108,7 +106,7 @@ index 197ac90f8..843e865b7 100644
  	[CLKID_HDMI_PLL_DCO] = &meson6_hdmi_pll_dco.hw,
  	[CLKID_HDMI_PLL_LVDS_OUT] = &meson6_hdmi_pll_lvds_out.hw,
  	[CLKID_HDMI_PLL_HDMI_OUT] = &meson6_hdmi_pll_hdmi_out.hw,
-@@ -2028,6 +2100,11 @@ static struct clk_regmap *const meson6_clk_regmaps[] = {
+@@ -2066,6 +2138,11 @@ static struct clk_regmap *const meson6_c
  	&meson6_mali_0_sel,
  	&meson6_mali_0_div,
  	&meson6_mali_0,
@@ -120,6 +118,3 @@ index 197ac90f8..843e865b7 100644
  };
  
  static struct meson_clk_hw_data meson6_clk_hw_data = {
--- 
-2.53.0
-

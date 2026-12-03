@@ -10,8 +10,6 @@ vendor hdmi_tx_reg.h for Meson6 and Meson8.
  drivers/gpu/drm/meson/meson_transwitch_hdmi.h | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_transwitch_hdmi.h b/drivers/gpu/drm/meson/meson_transwitch_hdmi.h
-index a1dd7c0a9..ca8a3aa9f 100644
 --- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.h
 +++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.h
 @@ -43,7 +43,7 @@

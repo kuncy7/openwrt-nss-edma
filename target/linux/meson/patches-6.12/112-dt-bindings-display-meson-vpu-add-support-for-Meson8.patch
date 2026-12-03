@@ -11,8 +11,6 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  .../devicetree/bindings/display/amlogic,meson-vpu.yaml        | 4 ++++
  1 file changed, 4 insertions(+)
 
-diff --git a/Documentation/devicetree/bindings/display/amlogic,meson-vpu.yaml b/Documentation/devicetree/bindings/display/amlogic,meson-vpu.yaml
-index c9ab01434..96c32747e 100644
 --- a/Documentation/devicetree/bindings/display/amlogic,meson-vpu.yaml
 +++ b/Documentation/devicetree/bindings/display/amlogic,meson-vpu.yaml
 @@ -66,8 +66,12 @@ properties:

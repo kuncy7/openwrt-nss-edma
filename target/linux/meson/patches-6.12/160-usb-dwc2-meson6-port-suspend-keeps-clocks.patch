@@ -20,8 +20,6 @@ port is suspended (HPRT0_SUSP) and resumed as before, only the PCGCTL
 gating is skipped. A sleeping hub costs no SOF interrupts; awake it takes
 ~8000 per second, ~9 % of CPU0.
 
-diff --git a/drivers/usb/dwc2/core.h b/drivers/usb/dwc2/core.h
-index 2bd74f3..f731dc2 100644
 --- a/drivers/usb/dwc2/core.h
 +++ b/drivers/usb/dwc2/core.h
 @@ -366,6 +366,11 @@ enum dwc2_ep0_state {
@@ -44,11 +42,9 @@ index 2bd74f3..f731dc2 100644
  
  	bool lpm;
  	bool lpm_clock_gating;
-diff --git a/drivers/usb/dwc2/debugfs.c b/drivers/usb/dwc2/debugfs.c
-index 3116ac7..33fa136 100644
 --- a/drivers/usb/dwc2/debugfs.c
 +++ b/drivers/usb/dwc2/debugfs.c
-@@ -703,6 +703,7 @@ static int params_show(struct seq_file *seq, void *v)
+@@ -703,6 +703,7 @@ static int params_show(struct seq_file *
  	print_param(seq, p, external_id_pin_ctl);
  	print_param(seq, p, power_down);
  	print_param(seq, p, no_clock_gating);
@@ -56,11 +52,9 @@ index 3116ac7..33fa136 100644
  	print_param(seq, p, lpm);
  	print_param(seq, p, lpm_clock_gating);
  	print_param(seq, p, besl);
-diff --git a/drivers/usb/dwc2/hcd.c b/drivers/usb/dwc2/hcd.c
-index 938b646..db8c0df 100644
 --- a/drivers/usb/dwc2/hcd.c
 +++ b/drivers/usb/dwc2/hcd.c
-@@ -5925,6 +5925,9 @@ void dwc2_host_enter_clock_gating(struct dwc2_hsotg *hsotg)
+@@ -5925,6 +5925,9 @@ void dwc2_host_enter_clock_gating(struct
  	hprt0 |= HPRT0_SUSP;
  	dwc2_writel(hsotg, hprt0, HPRT0);
  
@@ -70,7 +64,7 @@ index 938b646..db8c0df 100644
  	/* Set the Phy Clock bit as suspend is received. */
  	pcgctl = dwc2_readl(hsotg, PCGCTL);
  	pcgctl |= PCGCTL_STOPPCLK;
-@@ -5937,6 +5940,8 @@ void dwc2_host_enter_clock_gating(struct dwc2_hsotg *hsotg)
+@@ -5937,6 +5940,8 @@ void dwc2_host_enter_clock_gating(struct
  	dwc2_writel(hsotg, pcgctl, PCGCTL);
  	udelay(5);
  
@@ -79,11 +73,9 @@ index 938b646..db8c0df 100644
  	hsotg->bus_suspended = true;
  	hsotg->lx_state = DWC2_L2;
  }
-diff --git a/drivers/usb/dwc2/params.c b/drivers/usb/dwc2/params.c
-index 4d73fae..9125bd8 100644
 --- a/drivers/usb/dwc2/params.c
 +++ b/drivers/usb/dwc2/params.c
-@@ -182,6 +182,21 @@ static void dwc2_set_amlogic_params(struct dwc2_hsotg *hsotg)
+@@ -182,6 +182,21 @@ static void dwc2_set_amlogic_params(stru
  	p->power_down = DWC2_POWER_DOWN_PARAM_NONE;
  }
  
@@ -105,7 +97,7 @@ index 4d73fae..9125bd8 100644
  static void dwc2_set_amlogic_g12a_params(struct dwc2_hsotg *hsotg)
  {
  	struct dwc2_core_params *p = &hsotg->params;
-@@ -322,6 +337,8 @@ const struct of_device_id dwc2_of_match_table[] = {
+@@ -322,6 +337,8 @@ const struct of_device_id dwc2_of_match_
  	{ .compatible = "snps,dwc2" },
  	{ .compatible = "samsung,s3c6400-hsotg",
  	  .data = dwc2_set_s3c6400_params },

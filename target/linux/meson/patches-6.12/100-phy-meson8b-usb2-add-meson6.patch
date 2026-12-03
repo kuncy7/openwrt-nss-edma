@@ -8,7 +8,7 @@
  };
  
  struct phy_meson8b_usb2_priv {
-@@ -169,6 +170,17 @@
+@@ -169,6 +170,17 @@ static int phy_meson8b_usb2_power_on(str
  	regmap_update_bits(priv->regmap, REG_CONFIG, REG_CONFIG_CLK_32k_ALTSEL,
  			   REG_CONFIG_CLK_32k_ALTSEL);
  
@@ -26,7 +26,7 @@
  	regmap_update_bits(priv->regmap, REG_CTRL, REG_CTRL_REF_CLK_SEL_MASK,
  			   0x2 << REG_CTRL_REF_CLK_SEL_SHIFT);
  
-@@ -294,6 +306,11 @@
+@@ -294,6 +306,11 @@ static int phy_meson8b_usb2_probe(struct
  	return PTR_ERR_OR_ZERO(phy_provider);
  }
  
@@ -38,7 +38,7 @@
  static const struct phy_meson8b_usb2_match_data phy_meson8_usb2_match_data = {
  	.host_enable_aca = false,
  };
-@@ -304,6 +321,10 @@
+@@ -304,6 +321,10 @@ static const struct phy_meson8b_usb2_mat
  
  static const struct of_device_id phy_meson8b_usb2_of_match[] = {
  	{

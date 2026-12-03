@@ -21,9 +21,9 @@ frame when the receiver reports BUSY with frames counted over three
 one-second checks (a frame lasts at most ~0.45 s). CEC_RX_CLEAR_BUF is
 left alone: toggling it raised an interrupt storm before (patch 142).
 
---- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-20 14:18:59.803285700 +0100
-+++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-20 14:23:44.312861700 +0100
-@@ -67,6 +67,7 @@
+--- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
+@@ -67,6 +67,7 @@ struct meson_txc_hdmi {
  	struct delayed_work		cec_rx_poll;
  	struct mutex			cec_rx_lock;
  	bool				cec_rx_stale;
@@ -31,7 +31,7 @@ left alone: toggling it raised an interrupt storm before (patch 142).
  	/* adapter enabled; the works check it instead of being cancelled sync */
  	bool				cec_on;
  	bool				cec_tx_pending;
-@@ -922,6 +923,7 @@
+@@ -922,6 +923,7 @@ static int meson_txc_cec_adap_enable(str
  	cancel_delayed_work(&priv->cec_tx_work);
  	priv->cec_tx_pending = false;
  	priv->cec_rx_stale = false;
@@ -39,7 +39,7 @@ left alone: toggling it raised an interrupt storm before (patch 142).
  
  	if (!enable) {
  		regmap_write(priv->regmap, HDMI_OTHER_CTRL0,
-@@ -1059,7 +1061,16 @@
+@@ -1059,7 +1061,16 @@ static void meson_txc_cec_rx(struct meso
  {
  	unsigned int loop;
  
@@ -57,7 +57,7 @@ left alone: toggling it raised an interrupt storm before (patch 142).
  		struct cec_msg msg = {};
  		unsigned int stat, num, i;
  
-@@ -1068,17 +1079,19 @@
+@@ -1068,17 +1079,19 @@ static void meson_txc_cec_rx(struct meso
  		stat = meson_txc_cec_read(priv, CEC_RX_MSG_STATUS);
  		num = meson_txc_cec_read(priv, CEC_RX_NUM_MSG);
  
@@ -84,7 +84,7 @@ left alone: toggling it raised an interrupt storm before (patch 142).
  		}
  
  		msg.len = meson_txc_cec_read(priv, CEC_RX_MSG_LENGTH) + 1;
-@@ -1090,6 +1103,7 @@
+@@ -1090,6 +1103,7 @@ static void meson_txc_cec_rx(struct meso
  			msg.msg[i] = meson_txc_cec_read(priv,
  							CEC_RX_MSG_0_HEADER + i);
  		meson_txc_cec_write(priv, CEC_RX_MSG_CMD, CEC_RX_NO_OP);
@@ -92,7 +92,7 @@ left alone: toggling it raised an interrupt storm before (patch 142).
  		mutex_unlock(&priv->cec_rx_lock);
  
  		/* takes adap->lock: outside cec_rx_lock */
-@@ -1098,24 +1112,47 @@
+@@ -1098,24 +1112,47 @@ static void meson_txc_cec_rx(struct meso
  }
  
  /*

@@ -1,6 +1,6 @@
 --- a/drivers/regulator/pwm-regulator.c
 +++ b/drivers/regulator/pwm-regulator.c
-@@ -321,6 +321,45 @@
+@@ -321,6 +321,45 @@ static int pwm_regulator_init_continuous
  	return 0;
  }
  
@@ -46,7 +46,7 @@
  static int pwm_regulator_init_boot_on(struct platform_device *pdev,
  				      struct pwm_regulator_data *drvdata,
  				      const struct regulator_init_data *init_data)
-@@ -404,6 +443,10 @@
+@@ -404,6 +443,10 @@ static int pwm_regulator_probe(struct pl
  	if (ret)
  		return ret;
  

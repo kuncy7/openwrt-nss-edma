@@ -11,10 +11,9 @@ delay in cec_isr_handler().
 Do the same, and throttle the thread if more than 500 interrupts arrive
 within a second so that a storm can't take a CPU down again.
 
-diff -urN a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
---- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-19 10:44:00.280128578 +0000
-+++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c	2026-11-19 10:44:00.280963635 +0000
-@@ -61,6 +61,8 @@
+--- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
+@@ -61,6 +61,8 @@ struct meson_txc_hdmi {
  	struct cec_adapter		*cec_adap;
  	struct delayed_work		cec_tx_work;
  	unsigned long			cec_tx_deadline;
@@ -23,7 +22,7 @@ diff -urN a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meso
  	bool				cec_tx_pending;
  
  	struct drm_bridge		bridge;
-@@ -1009,30 +1011,48 @@
+@@ -1009,30 +1011,48 @@ static irqreturn_t meson_txc_cec_irq_thr
  	struct cec_msg msg = {};
  	unsigned int i;
  

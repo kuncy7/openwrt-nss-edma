@@ -21,11 +21,9 @@ Meson6 is handled like Meson8 with these differences:
  drivers/gpu/drm/meson/meson_transwitch_hdmi.c | 89 ++++++++++++++++++-
  4 files changed, 128 insertions(+), 11 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index bea506326..8aa6f8630 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
-@@ -250,6 +250,8 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -250,6 +250,8 @@ static int meson_drv_bind_master(struct
  	priv->drm = drm;
  	priv->dev = dev;
  	priv->compat = match->compat;
@@ -34,7 +32,7 @@ index bea506326..8aa6f8630 100644
  	priv->afbcd.ops = match->afbcd_ops;
  
  	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_M8) ||
-@@ -301,10 +303,27 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -301,10 +303,27 @@ static int meson_drv_bind_master(struct
  	if (ret)
  		goto free_drm;
  
@@ -66,7 +64,7 @@ index bea506326..8aa6f8630 100644
  	}
  
  	priv->io_base = regs;
-@@ -445,7 +464,16 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -445,7 +464,16 @@ static int meson_drv_bind_master(struct
  	if (ret)
  		goto uninstall_irq;
  
@@ -84,7 +82,7 @@ index bea506326..8aa6f8630 100644
  
  	return 0;
  
-@@ -650,6 +678,9 @@ static struct meson_drm_match_data meson_drm_g12a_data = {
+@@ -650,6 +678,9 @@ static struct meson_drm_match_data meson
  };
  
  static const struct of_device_id dt_match[] = {
@@ -94,8 +92,6 @@ index bea506326..8aa6f8630 100644
  	{ .compatible = "amlogic,meson8-vpu",
  	  .data       = (void *)&meson_drm_m8_data },
  	{ .compatible = "amlogic,meson8b-vpu",
-diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index fdbd8a6aa..d79197d7f 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
 @@ -69,6 +69,7 @@ enum vpu_bulk_vid_pll_reset_id {
@@ -106,11 +102,9 @@ index fdbd8a6aa..d79197d7f 100644
  	void __iomem *io_base;
  	struct regmap *hhi;
  	int vsync_irq;
-diff --git a/drivers/gpu/drm/meson/meson_plane.c b/drivers/gpu/drm/meson/meson_plane.c
-index 47d2f8328..71dc47248 100644
 --- a/drivers/gpu/drm/meson/meson_plane.c
 +++ b/drivers/gpu/drm/meson/meson_plane.c
-@@ -167,9 +167,13 @@ static void meson_plane_atomic_update(struct drm_plane *plane,
+@@ -167,9 +167,13 @@ static void meson_plane_atomic_update(st
  	else
  		priv->viu.osd1_afbcd = false;
  
@@ -126,8 +120,6 @@ index 47d2f8328..71dc47248 100644
  				   OSD_BLK0_ENABLE;
  
  	priv->viu.osd1_ctrl_stat2 = readl(priv->io_base +
-diff --git a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
-index 1a0a65dad..aa274ec42 100644
 --- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 @@ -44,6 +44,9 @@ struct meson_txc_hdmi {
@@ -140,7 +132,7 @@ index 1a0a65dad..aa274ec42 100644
  	struct drm_bridge		bridge;
  	struct drm_bridge		*next_bridge;
  };
-@@ -566,6 +569,38 @@ meson_txc_hdmi_bridge_atomic_get_input_bus_fmts(struct drm_bridge *bridge,
+@@ -566,6 +569,38 @@ meson_txc_hdmi_bridge_atomic_get_input_b
  	return input_fmts;
  }
  
@@ -179,7 +171,7 @@ index 1a0a65dad..aa274ec42 100644
  static void meson_txc_hdmi_bridge_atomic_enable(struct drm_bridge *bridge,
  						struct drm_bridge_state *old_bridge_state)
  {
-@@ -691,11 +726,26 @@ static void meson_txc_hdmi_bridge_atomic_enable(struct drm_bridge *bridge,
+@@ -691,11 +726,26 @@ static void meson_txc_hdmi_bridge_atomic
  			     TX_SYS5_TX_SOFT_RESET_2_TX_DIG_RESET_N_CH3);
  		usleep_range(5000, 10000);
  		regmap_write(priv->regmap, TX_SYS5_TX_SOFT_RESET_1, 0x00);
@@ -208,7 +200,7 @@ index 1a0a65dad..aa274ec42 100644
  		int ret;
  
  		ret = phy_power_on(priv->phy);
-@@ -711,7 +761,10 @@ static void meson_txc_hdmi_bridge_atomic_disable(struct drm_bridge *bridge,
+@@ -711,7 +761,10 @@ static void meson_txc_hdmi_bridge_atomic
  {
  	struct meson_txc_hdmi *priv = bridge_to_meson_txc_hdmi(bridge);
  
@@ -220,7 +212,7 @@ index 1a0a65dad..aa274ec42 100644
  		int ret;
  
  		ret = phy_power_off(priv->phy);
-@@ -805,6 +858,25 @@ meson_txc_hdmi_tmds_char_rate_valid(const struct drm_bridge *bridge,
+@@ -805,6 +858,25 @@ meson_txc_hdmi_tmds_char_rate_valid(cons
  				    const struct drm_display_mode *mode,
  				    unsigned long long tmds_rate)
  {
@@ -246,7 +238,7 @@ index 1a0a65dad..aa274ec42 100644
  	/* 297 MHz for 4k@30 mode (HDMI 1.4) */
  	if (tmds_rate > 297000000)
  		return MODE_CLOCK_HIGH;
-@@ -1150,6 +1222,9 @@ static int meson_txc_hdmi_hw_init(struct meson_txc_hdmi *priv,
+@@ -1150,6 +1222,9 @@ static int meson_txc_hdmi_hw_init(struct
  
  	regmap_write(priv->regmap, TX_HDCP_MODE, TX_HDCP_MODE_ESS_CONFIG);
  
@@ -256,7 +248,7 @@ index 1a0a65dad..aa274ec42 100644
  	/*
  	 * The vendor driver comments that this is a setting for "Band-gap and
  	 * main-bias". 0x1d = power-up, 0x00 = power-down.
-@@ -1257,7 +1332,12 @@ static int meson_txc_hdmi_probe(struct platform_device *pdev)
+@@ -1257,7 +1332,12 @@ static int meson_txc_hdmi_probe(struct p
  		return dev_err_probe(dev, PTR_ERR(priv->sys_clk),
  				     "Failed to get the sys clock\n");
  
@@ -270,7 +262,7 @@ index 1a0a65dad..aa274ec42 100644
  	if (IS_ERR(priv->phy))
  		return dev_err_probe(dev, PTR_ERR(priv->phy),
  				     "Failed to get the HDMI PHY\n");
-@@ -1332,6 +1412,7 @@ static void meson_txc_hdmi_remove(struct platform_device *pdev)
+@@ -1332,6 +1412,7 @@ static void meson_txc_hdmi_remove(struct
  }
  
  static const struct of_device_id meson_txc_hdmi_of_table[] = {

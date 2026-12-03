@@ -15,11 +15,9 @@ timer C interrupt (SPI 6).
  drivers/gpu/drm/lima/lima_pp.c  | 72 +++++++++++++++++++++++++++++++++
  3 files changed, 84 insertions(+)
 
-diff --git a/drivers/gpu/drm/lima/lima_mmu.c b/drivers/gpu/drm/lima/lima_mmu.c
-index 6611e2836..87aa208a5 100644
 --- a/drivers/gpu/drm/lima/lima_mmu.c
 +++ b/drivers/gpu/drm/lima/lima_mmu.c
-@@ -59,6 +59,15 @@ static irqreturn_t lima_mmu_irq_handler(int irq, void *data)
+@@ -59,6 +59,15 @@ static irqreturn_t lima_mmu_irq_handler(
  	return IRQ_HANDLED;
  }
  
@@ -35,8 +33,6 @@ index 6611e2836..87aa208a5 100644
  static int lima_mmu_hw_init(struct lima_ip *ip)
  {
  	struct lima_device *dev = ip->dev;
-diff --git a/drivers/gpu/drm/lima/lima_mmu.h b/drivers/gpu/drm/lima/lima_mmu.h
-index f0c97ac75..1e4c8b099 100644
 --- a/drivers/gpu/drm/lima/lima_mmu.h
 +++ b/drivers/gpu/drm/lima/lima_mmu.h
 @@ -4,6 +4,8 @@
@@ -55,8 +51,6 @@ index f0c97ac75..1e4c8b099 100644
 +irqreturn_t lima_mmu_poll(struct lima_ip *ip);
  
  #endif
-diff --git a/drivers/gpu/drm/lima/lima_pp.c b/drivers/gpu/drm/lima/lima_pp.c
-index eaab4788d..20517977e 100644
 --- a/drivers/gpu/drm/lima/lima_pp.c
 +++ b/drivers/gpu/drm/lima/lima_pp.c
 @@ -5,6 +5,8 @@
@@ -127,7 +121,7 @@ index eaab4788d..20517977e 100644
  
  #define pp_write(reg, data) writel(data, ip->iomem + reg)
  #define pp_read(reg) readl(ip->iomem + reg)
-@@ -406,10 +460,14 @@ static void lima_pp_task_run(struct lima_sched_pipe *pipe,
+@@ -406,10 +460,14 @@ static void lima_pp_task_run(struct lima
  			pp_write(LIMA_PP_CTRL, LIMA_PP_CTRL_START_RENDERING);
  		}
  	}
@@ -142,7 +136,7 @@ index eaab4788d..20517977e 100644
  	if (pipe->bcast_processor)
  		lima_pp_soft_reset_async(pipe->bcast_processor);
  	else {
-@@ -424,6 +482,8 @@ static void lima_pp_task_error(struct lima_sched_pipe *pipe)
+@@ -424,6 +482,8 @@ static void lima_pp_task_error(struct li
  {
  	int i;
  
@@ -151,7 +145,7 @@ index eaab4788d..20517977e 100644
  	for (i = 0; i < pipe->num_processor; i++) {
  		struct lima_ip *ip = pipe->processor[i];
  
-@@ -491,11 +551,23 @@ int lima_pp_pipe_init(struct lima_device *dev)
+@@ -491,11 +551,23 @@ int lima_pp_pipe_init(struct lima_device
  	pipe->task_mmu_error = lima_pp_task_mmu_error;
  	pipe->task_mask_irq = lima_pp_task_mask_irq;
  
@@ -175,6 +169,3 @@ index eaab4788d..20517977e 100644
  	if (!--lima_pp_task_slab_refcnt) {
  		kmem_cache_destroy(lima_pp_task_slab);
  		lima_pp_task_slab = NULL;
--- 
-2.53.0
-

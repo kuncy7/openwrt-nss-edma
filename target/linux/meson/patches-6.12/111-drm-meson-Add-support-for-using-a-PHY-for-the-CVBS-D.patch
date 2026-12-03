@@ -21,8 +21,6 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_venc.c         |  13 --
  4 files changed, 110 insertions(+), 42 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/Kconfig b/drivers/gpu/drm/meson/Kconfig
-index 254475653..d0c0d51cb 100644
 --- a/drivers/gpu/drm/meson/Kconfig
 +++ b/drivers/gpu/drm/meson/Kconfig
 @@ -12,6 +12,7 @@ config DRM_MESON
@@ -33,8 +31,6 @@ index 254475653..d0c0d51cb 100644
  
  config DRM_MESON_DW_HDMI
  	tristate "HDMI Synopsys Controller support for Amlogic Meson Display"
-diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index be4b0e4df..b3b0df09a 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
 @@ -16,6 +16,8 @@ struct drm_device;
@@ -57,8 +53,6 @@ index be4b0e4df..b3b0df09a 100644
  	/* Components Data */
  	struct {
  		bool osd1_enabled;
-diff --git a/drivers/gpu/drm/meson/meson_encoder_cvbs.c b/drivers/gpu/drm/meson/meson_encoder_cvbs.c
-index d1191de85..f849e0f85 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_cvbs.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_cvbs.c
 @@ -11,6 +11,8 @@
@@ -83,7 +77,7 @@ index d1191de85..f849e0f85 100644
  struct meson_encoder_cvbs {
  	struct drm_encoder	encoder;
  	struct drm_bridge	bridge;
-@@ -87,11 +83,28 @@ static int meson_encoder_cvbs_attach(struct drm_bridge *bridge,
+@@ -87,11 +83,28 @@ static int meson_encoder_cvbs_attach(str
  {
  	struct meson_encoder_cvbs *meson_encoder_cvbs =
  					bridge_to_meson_encoder_cvbs(bridge);
@@ -112,7 +106,7 @@ index d1191de85..f849e0f85 100644
  static int meson_encoder_cvbs_get_modes(struct drm_bridge *bridge,
  					struct drm_connector *connector)
  {
-@@ -148,6 +161,7 @@ static void meson_encoder_cvbs_atomic_enable(struct drm_bridge *bridge,
+@@ -148,6 +161,7 @@ static void meson_encoder_cvbs_atomic_en
  	struct drm_connector_state *conn_state;
  	struct drm_crtc_state *crtc_state;
  	struct drm_connector *connector;
@@ -120,7 +114,7 @@ index d1191de85..f849e0f85 100644
  
  	connector = drm_atomic_get_new_connector_for_encoder(state, bridge->encoder);
  	if (WARN_ON(!connector))
-@@ -177,16 +191,13 @@ static void meson_encoder_cvbs_atomic_enable(struct drm_bridge *bridge,
+@@ -177,16 +191,13 @@ static void meson_encoder_cvbs_atomic_en
  	writel_bits_relaxed(VENC_VDAC_SEL_ATV_DMD, 0,
  			    priv->io_base + _REG(VENC_VDAC_DACSEL0));
  
@@ -144,7 +138,7 @@ index d1191de85..f849e0f85 100644
  	}
  }
  
-@@ -196,19 +207,22 @@ static void meson_encoder_cvbs_atomic_disable(struct drm_bridge *bridge,
+@@ -196,19 +207,22 @@ static void meson_encoder_cvbs_atomic_di
  	struct meson_encoder_cvbs *meson_encoder_cvbs =
  					bridge_to_meson_encoder_cvbs(bridge);
  	struct meson_drm *priv = meson_encoder_cvbs->priv;
@@ -175,7 +169,7 @@ index d1191de85..f849e0f85 100644
  	.mode_valid = meson_encoder_cvbs_mode_valid,
  	.get_modes = meson_encoder_cvbs_get_modes,
  	.atomic_enable = meson_encoder_cvbs_atomic_enable,
-@@ -219,6 +233,54 @@ static const struct drm_bridge_funcs meson_encoder_cvbs_bridge_funcs = {
+@@ -219,6 +233,54 @@ static const struct drm_bridge_funcs mes
  	.atomic_reset = drm_atomic_helper_bridge_reset,
  };
  
@@ -230,7 +224,7 @@ index d1191de85..f849e0f85 100644
  int meson_encoder_cvbs_probe(struct meson_drm *priv)
  {
  	struct drm_device *drm = priv->drm;
-@@ -255,6 +317,10 @@ int meson_encoder_cvbs_probe(struct meson_drm *priv)
+@@ -255,6 +317,10 @@ int meson_encoder_cvbs_probe(struct meso
  
  	meson_encoder_cvbs->priv = priv;
  
@@ -241,7 +235,7 @@ index d1191de85..f849e0f85 100644
  	/* Encoder */
  	ret = drm_simple_encoder_init(priv->drm, &meson_encoder_cvbs->encoder,
  				      DRM_MODE_ENCODER_TVDAC);
-@@ -268,21 +334,27 @@ int meson_encoder_cvbs_probe(struct meson_drm *priv)
+@@ -268,21 +334,27 @@ int meson_encoder_cvbs_probe(struct meso
  	ret = drm_bridge_attach(&meson_encoder_cvbs->encoder, &meson_encoder_cvbs->bridge, NULL,
  				DRM_BRIDGE_ATTACH_NO_CONNECTOR);
  	if (ret) {
@@ -274,15 +268,13 @@ index d1191de85..f849e0f85 100644
  }
  
  void meson_encoder_cvbs_remove(struct meson_drm *priv)
-@@ -293,4 +365,6 @@ void meson_encoder_cvbs_remove(struct meson_drm *priv)
+@@ -293,4 +365,6 @@ void meson_encoder_cvbs_remove(struct me
  		meson_encoder_cvbs = priv->encoders[MESON_ENC_CVBS];
  		drm_bridge_remove(&meson_encoder_cvbs->bridge);
  	}
 +
 +	platform_device_unregister(priv->cvbs_dac_pdev);
  }
-diff --git a/drivers/gpu/drm/meson/meson_venc.c b/drivers/gpu/drm/meson/meson_venc.c
-index 3bf0d6e4f..5efd7a298 100644
 --- a/drivers/gpu/drm/meson/meson_venc.c
 +++ b/drivers/gpu/drm/meson/meson_venc.c
 @@ -62,10 +62,6 @@
@@ -296,7 +288,7 @@ index 3bf0d6e4f..5efd7a298 100644
  #define HHI_HDMI_PHY_CNTL0	0x3a0 /* 0xe8 offset in data sheet */
  
  struct meson_cvbs_enci_mode meson_cvbs_enci_pal = {
-@@ -1968,15 +1964,6 @@ void meson_venc_disable_vsync(struct meson_drm *priv)
+@@ -1968,15 +1964,6 @@ void meson_venc_disable_vsync(struct mes
  
  void meson_venc_init(struct meson_drm *priv)
  {

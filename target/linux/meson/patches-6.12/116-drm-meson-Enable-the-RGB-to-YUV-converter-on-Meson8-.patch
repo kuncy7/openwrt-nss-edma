@@ -12,11 +12,9 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_plane.c | 7 +++++--
  1 file changed, 5 insertions(+), 2 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_plane.c b/drivers/gpu/drm/meson/meson_plane.c
-index accd01495..47d2f8328 100644
 --- a/drivers/gpu/drm/meson/meson_plane.c
 +++ b/drivers/gpu/drm/meson/meson_plane.c
-@@ -200,8 +200,11 @@ static void meson_plane_atomic_update(struct drm_plane *plane,
+@@ -200,8 +200,11 @@ static void meson_plane_atomic_update(st
  			priv->viu.osd1_ctrl_stat2 &= ~OSD_DPATH_MALI_AFBCD;
  	}
  

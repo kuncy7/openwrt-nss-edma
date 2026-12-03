@@ -11,11 +11,9 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_encoder_hdmi.c | 7 +++++--
  1 file changed, 5 insertions(+), 2 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index e0e515582..e80f8ca91 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-@@ -484,8 +484,11 @@ int meson_encoder_hdmi_probe(struct meson_drm *priv)
+@@ -484,8 +484,11 @@ int meson_encoder_hdmi_probe(struct meso
  
  	drm_connector_attach_max_bpc_property(meson_encoder_hdmi->connector, 8, 8);
  

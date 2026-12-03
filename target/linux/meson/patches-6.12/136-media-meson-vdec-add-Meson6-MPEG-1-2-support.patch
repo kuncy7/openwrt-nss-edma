@@ -24,11 +24,9 @@ refuse SOURCE_CHANGE subscriptions for these formats.
  .../staging/media/meson/vdec/vdec_platform.h  |  6 +++
  5 files changed, 102 insertions(+), 17 deletions(-)
 
-diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
-index fffafc77c..be2a275c4 100644
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
-@@ -299,6 +299,15 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -299,6 +299,15 @@ static int vdec_start_streaming(struct v
  	if (!sess->streamon_out)
  		return 0;
  
@@ -44,7 +42,7 @@ index fffafc77c..be2a275c4 100644
  	if (sess->status == STATUS_NEEDS_RESUME &&
  	    q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
  	    sess->changed_format) {
-@@ -761,9 +770,17 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+@@ -761,9 +770,17 @@ vdec_decoder_cmd(struct file *file, void
  static int vdec_subscribe_event(struct v4l2_fh *fh,
  				const struct v4l2_event_subscription *sub)
  {
@@ -63,7 +61,7 @@ index fffafc77c..be2a275c4 100644
  		return v4l2_event_subscribe(fh, sub, 0, NULL);
  	case V4L2_EVENT_CTRL:
  		return v4l2_ctrl_subscribe_event(fh, sub);
-@@ -978,6 +995,8 @@ static irqreturn_t vdec_threaded_isr(int irq, void *data)
+@@ -978,6 +995,8 @@ static irqreturn_t vdec_threaded_isr(int
  }
  
  static const struct of_device_id vdec_dt_match[] = {
@@ -72,7 +70,7 @@ index fffafc77c..be2a275c4 100644
  	{ .compatible = "amlogic,gxbb-vdec",
  	  .data = &vdec_platform_gxbb },
  	{ .compatible = "amlogic,gxm-vdec",
-@@ -1018,21 +1037,23 @@ static int vdec_probe(struct platform_device *pdev)
+@@ -1018,21 +1037,23 @@ static int vdec_probe(struct platform_de
  	if (IS_ERR(core->esparser_base))
  		return PTR_ERR(core->esparser_base);
  
@@ -105,7 +103,7 @@ index fffafc77c..be2a275c4 100644
  	if (core->platform->revision == VDEC_REVISION_G12A ||
  	    core->platform->revision == VDEC_REVISION_SM1) {
  		core->vdec_hevcf_clk = devm_clk_get(dev, "vdec_hevcf");
-@@ -1052,7 +1073,11 @@ static int vdec_probe(struct platform_device *pdev)
+@@ -1052,7 +1073,11 @@ static int vdec_probe(struct platform_de
  	if (IS_ERR(core->vdec_1_clk))
  		return -EPROBE_DEFER;
  
@@ -118,11 +116,9 @@ index fffafc77c..be2a275c4 100644
  	if (IS_ERR(core->vdec_hevc_clk))
  		return -EPROBE_DEFER;
  
-diff --git a/drivers/staging/media/meson/vdec/vdec_1.c b/drivers/staging/media/meson/vdec/vdec_1.c
-index a65cb4959..087dd4c81 100644
 --- a/drivers/staging/media/meson/vdec/vdec_1.c
 +++ b/drivers/staging/media/meson/vdec/vdec_1.c
-@@ -142,6 +142,10 @@ static void __vdec_1_stop(struct amvdec_session *sess)
+@@ -142,6 +142,10 @@ static void __vdec_1_stop(struct amvdec_
  	amvdec_write_dos(core, DOS_SW_RESET0, 0);
  	amvdec_read_dos(core, DOS_SW_RESET0);
  
@@ -133,7 +129,7 @@ index a65cb4959..087dd4c81 100644
  	/* enable vdec1 isolation */
  	if (core->platform->revision == VDEC_REVISION_SM1)
  		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_ISO0,
-@@ -158,6 +162,7 @@ static void __vdec_1_stop(struct amvdec_session *sess)
+@@ -158,6 +162,7 @@ static void __vdec_1_stop(struct amvdec_
  		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_SLEEP0,
  				   GEN_PWR_VDEC_1, GEN_PWR_VDEC_1);
  
@@ -141,7 +137,7 @@ index a65cb4959..087dd4c81 100644
  	if (sess->priv)
  		codec_ops->stop(sess);
  }
-@@ -180,11 +185,21 @@ static int vdec_1_start(struct amvdec_session *sess)
+@@ -180,11 +185,21 @@ static int vdec_1_start(struct amvdec_se
  	struct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;
  
  	/* Configure the vdec clk to the maximum available */
@@ -164,7 +160,7 @@ index a65cb4959..087dd4c81 100644
  	/* Enable power for VDEC_1 */
  	if (core->platform->revision == VDEC_REVISION_SM1)
  		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_SLEEP0,
-@@ -214,6 +229,7 @@ static int vdec_1_start(struct amvdec_session *sess)
+@@ -214,6 +229,7 @@ static int vdec_1_start(struct amvdec_se
  	amvdec_write_dos(core, GCLK_EN, 0x3ff);
  	amvdec_clear_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(31));
  
@@ -172,11 +168,9 @@ index a65cb4959..087dd4c81 100644
  	vdec_1_stbuf_power_up(sess);
  
  	ret = vdec_1_load_firmware(sess, sess->fmt_out->firmware_path);
-diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index 7d2a75653..dc944b767 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
-@@ -116,19 +116,19 @@ static int set_canvas_yuv420m(struct amvdec_session *sess,
+@@ -116,19 +116,19 @@ static int set_canvas_yuv420m(struct amv
  	meson_canvas_config(core->canvas, canvas_id[0], buf_paddr[0],
  			    width, height, MESON_CANVAS_WRAP_NONE,
  			    MESON_CANVAS_BLKMODE_LINEAR,
@@ -199,7 +193,7 @@ index 7d2a75653..dc944b767 100644
  
  	amvdec_write_dos(core, reg,
  			 ((canvas_id[2]) << 16) |
-@@ -160,13 +160,13 @@ static int set_canvas_nv12m(struct amvdec_session *sess,
+@@ -160,13 +160,13 @@ static int set_canvas_nv12m(struct amvde
  	meson_canvas_config(core->canvas, canvas_id[0], buf_paddr[0],
  			    width, height, MESON_CANVAS_WRAP_NONE,
  			    MESON_CANVAS_BLKMODE_LINEAR,
@@ -215,8 +209,6 @@ index 7d2a75653..dc944b767 100644
  
  	amvdec_write_dos(core, reg,
  			 ((canvas_id[1]) << 16) |
-diff --git a/drivers/staging/media/meson/vdec/vdec_platform.c b/drivers/staging/media/meson/vdec/vdec_platform.c
-index 66bb307db..beba6af22 100644
 --- a/drivers/staging/media/meson/vdec/vdec_platform.c
 +++ b/drivers/staging/media/meson/vdec/vdec_platform.c
 @@ -13,6 +13,37 @@
@@ -257,7 +249,7 @@ index 66bb307db..beba6af22 100644
  static const struct amvdec_format vdec_formats_gxbb[] = {
  	{
  		.pixfmt = V4L2_PIX_FMT_H264,
-@@ -289,6 +320,13 @@ static const struct amvdec_format vdec_formats_sm1[] = {
+@@ -289,6 +320,13 @@ static const struct amvdec_format vdec_f
  	},
  };
  
@@ -271,8 +263,6 @@ index 66bb307db..beba6af22 100644
  const struct vdec_platform vdec_platform_gxbb = {
  	.formats = vdec_formats_gxbb,
  	.num_formats = ARRAY_SIZE(vdec_formats_gxbb),
-diff --git a/drivers/staging/media/meson/vdec/vdec_platform.h b/drivers/staging/media/meson/vdec/vdec_platform.h
-index 88ca4a9db..e3b01f720 100644
 --- a/drivers/staging/media/meson/vdec/vdec_platform.h
 +++ b/drivers/staging/media/meson/vdec/vdec_platform.h
 @@ -24,8 +24,14 @@ struct vdec_platform {
@@ -290,6 +280,3 @@ index 88ca4a9db..e3b01f720 100644
  extern const struct vdec_platform vdec_platform_gxbb;
  extern const struct vdec_platform vdec_platform_gxm;
  extern const struct vdec_platform vdec_platform_gxl;
--- 
-2.53.0
-

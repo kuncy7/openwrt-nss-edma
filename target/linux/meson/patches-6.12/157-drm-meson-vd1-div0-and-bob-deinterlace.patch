@@ -16,7 +16,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
 
 --- a/include/uapi/drm/drm_fourcc.h
 +++ b/include/uapi/drm/drm_fourcc.h
-@@ -1462,6 +1462,8 @@
+@@ -1462,6 +1462,8 @@ drm_fourcc_canonicalize_nvidia_format_mo
   * Bit 16 stays outside the AMLOGIC_FBC layout/options fields (bits 0..15).
   */
  #define DRM_FORMAT_MOD_AMLOGIC_MESON6_SWAP64	fourcc_mod_code(AMLOGIC, (1ULL << 16))
@@ -27,7 +27,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
   * AMD modifiers
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
-@@ -193,6 +193,15 @@
+@@ -193,6 +193,15 @@ struct meson_drm {
  		uint32_t vpp_vsc_start_phase_step;
  		uint32_t vpp_vsc_ini_phase;
  		uint32_t vpp_vsc_phase_ctrl;
@@ -45,7 +45,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  		uint32_t vpp_blend_vd2_v_start_end;
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
-@@ -198,6 +198,55 @@
+@@ -198,6 +198,55 @@ static const uint8_t skip_tab[6] = {
  	0x24, 0x04, 0x68, 0x48, 0x28, 0x08,
  };
  
@@ -101,7 +101,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  static void meson_overlay_get_vertical_phase(unsigned int ratio_y, int *phase,
  					     int *repeat, bool interlace)
  {
-@@ -228,7 +277,8 @@
+@@ -228,7 +277,8 @@ static void meson_overlay_get_vertical_p
  
  static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
  					      struct drm_plane *plane,
@@ -111,7 +111,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  {
  	struct drm_crtc_state *crtc_state = priv->crtc->state;
  	int video_top, video_left, video_width, video_height;
-@@ -261,6 +311,11 @@
+@@ -261,6 +311,11 @@ static void meson_overlay_setup_scaler_p
  	crop_top = fixed16_to_int(state->src_y);
  	crop_left = fixed16_to_int(state->src_x);
  
@@ -123,7 +123,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  	video_top = state->crtc_y;
  	video_left = state->crtc_x;
  	video_width = state->crtc_w;
-@@ -391,6 +446,15 @@
+@@ -391,6 +446,15 @@ static void meson_overlay_setup_scaler_p
  	priv->viu.vpp_vsc_phase_ctrl = (1 << 13) | (4 << 8) |
  				       vphase_repeat_skip;
  
@@ -139,7 +139,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  	priv->viu.vd1_if0_luma_x0 = VD_X_START(hd_start_lines) |
  				    VD_X_END(hd_end_lines);
  	priv->viu.vd1_if0_chroma_x0 = VD_X_START(hd_start_lines >> 1) |
-@@ -481,9 +545,24 @@
+@@ -481,9 +545,24 @@ static void meson_overlay_atomic_update(
  	unsigned long flags;
  	bool interlace_mode;
  
@@ -164,7 +164,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
  	spin_lock_irqsave(&priv->drm->event_lock, flags);
  
-@@ -558,7 +637,20 @@
+@@ -558,7 +637,20 @@ static void meson_overlay_atomic_update(
  	}
  
  	/* Setup scaler params */
@@ -186,7 +186,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
  	priv->viu.vd1_if0_repeat_loop = 0;
  	priv->viu.vd1_if0_luma0_rpt_pat = interlace_mode ? 8 : 0;
-@@ -742,6 +834,9 @@
+@@ -742,6 +834,9 @@ static void meson_overlay_atomic_disable
  	DRM_DEBUG_DRIVER("\n");
  
  	priv->viu.vd1_enabled = false;
@@ -196,7 +196,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
  	/* Disable VD1 */
  	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
-@@ -767,7 +862,9 @@
+@@ -767,7 +862,9 @@ static bool meson_overlay_format_mod_sup
  	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
  
  	if (meson_vpu_is_meson8_family(meson_overlay->priv))
@@ -207,7 +207,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
  	if (modifier == DRM_FORMAT_MOD_LINEAR &&
  	    format != DRM_FORMAT_YUV420_8BIT &&
-@@ -865,6 +962,8 @@
+@@ -865,6 +962,8 @@ static const uint32_t supported_drm_form
  
  static const uint64_t format_modifiers_m8[] = {
  	DRM_FORMAT_MOD_AMLOGIC_MESON6_SWAP64,
@@ -218,7 +218,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -400,6 +400,21 @@
+@@ -400,6 +400,21 @@ void meson_crtc_irq(struct meson_drm *pr
  	if (priv->viu.vd1_enabled && priv->viu.vd1_commit) {
  		unsigned int vd1_endian = meson_vpu_is_meson8_family(priv) ?
  					  0 : MESON_CANVAS_ENDIAN_SWAP64;
@@ -240,7 +240,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  
  		if (priv->viu.vd1_afbc) {
  			writel_relaxed(priv->viu.vd1_afbc_head_addr,
-@@ -452,9 +467,10 @@
+@@ -452,9 +467,10 @@ void meson_crtc_irq(struct meson_drm *pr
  			case 3:
  				meson_canvas_config(priv->canvas,
  						    priv->canvas_id_vd1_2,
@@ -254,7 +254,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
  						    vd1_endian);
-@@ -462,9 +478,10 @@
+@@ -462,9 +478,10 @@ void meson_crtc_irq(struct meson_drm *pr
  			case 2:
  				meson_canvas_config(priv->canvas,
  						    priv->canvas_id_vd1_1,
@@ -268,7 +268,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
  						    vd1_endian);
-@@ -472,9 +489,10 @@
+@@ -472,9 +489,10 @@ void meson_crtc_irq(struct meson_drm *pr
  			case 1:
  				meson_canvas_config(priv->canvas,
  						    priv->canvas_id_vd1_0,
@@ -282,7 +282,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  						    MESON_CANVAS_WRAP_NONE,
  						    MESON_CANVAS_BLKMODE_LINEAR,
  						    vd1_endian);
-@@ -654,9 +672,13 @@
+@@ -654,9 +672,13 @@ void meson_crtc_irq(struct meson_drm *pr
  				priv->io_base + _REG(VPP_VSC_REGION4_ENDP));
  		writel_relaxed(priv->viu.vpp_vsc_start_phase_step,
  				priv->io_base + _REG(VPP_VSC_START_PHASE_STEP));
@@ -298,7 +298,7 @@ Subject: [PATCH] drm/meson: VD1 div-by-zero guard and hardware bob deinterlacing
  				priv->io_base + _REG(VPP_VSC_PHASE_CTRL));
  		writel_relaxed(priv->viu.vpp_hsc_phase_ctrl,
  				priv->io_base + _REG(VPP_HSC_PHASE_CTRL));
-@@ -667,6 +689,72 @@
+@@ -667,6 +689,72 @@ void meson_crtc_irq(struct meson_drm *pr
  			meson_crtc->enable_vd1(priv);
  
  		priv->viu.vd1_commit = false;

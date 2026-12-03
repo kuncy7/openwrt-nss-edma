@@ -133,7 +133,7 @@ address before notifying DRM bridges and userspace.
  static enum drm_mode_status
  meson_txc_hdmi_tmds_char_rate_valid(const struct drm_bridge *bridge,
  				    const struct drm_display_mode *mode,
-@@ -1820,6 +1915,8 @@ static const struct drm_bridge_funcs mes
+@@ -1820,6 +1917,8 @@ static const struct drm_bridge_funcs mes
  	.mode_valid = meson_txc_hdmi_bridge_mode_valid,
  	.detect = meson_txc_hdmi_bridge_detect,
  	.edid_read = meson_txc_hdmi_bridge_edid_read,
@@ -154,7 +154,7 @@ address before notifying DRM bridges and userspace.
  	priv->bridge.type = DRM_MODE_CONNECTOR_HDMIA;
  	priv->bridge.interlace_allowed = true;
  	priv->bridge.max_bpc = 12;
-@@ -2076,6 +2176,9 @@ static void meson_txc_hdmi_remove(struct
+@@ -2076,6 +2177,9 @@ static void meson_txc_hdmi_remove(struct
  {
  	struct meson_txc_hdmi *priv = platform_get_drvdata(pdev);
  

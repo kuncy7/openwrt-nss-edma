@@ -14,7 +14,7 @@ Skip probed modes whose interlace flag differs from the command line.
 
 --- a/drivers/gpu/drm/drm_probe_helper.c
 +++ b/drivers/gpu/drm/drm_probe_helper.c
-@@ -163,6 +163,15 @@
+@@ -163,6 +163,15 @@ static int drm_helper_probe_add_cmdline_
  				continue;
  		}
  

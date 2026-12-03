@@ -40,7 +40,7 @@
  
  	void __iomem			*base;
  	int				irq;
-@@ -114,18 +134,23 @@
+@@ -114,18 +134,23 @@ struct meson_mx_mmc_host {
  
  	struct timer_list		cmd_timeout;
  
@@ -70,7 +70,7 @@
  	u32 regval;
  
  	regval = readl(host->base + reg);
-@@ -152,10 +177,10 @@
+@@ -152,10 +177,10 @@ static struct mmc_command *meson_mx_mmc_
  		return NULL;
  }
  
@@ -83,7 +83,7 @@
  	unsigned int pack_size;
  	unsigned long irqflags, timeout;
  	u32 mult, send = 0, ext = 0;
-@@ -194,7 +219,7 @@
+@@ -194,7 +219,7 @@ static void meson_mx_mmc_start_cmd(struc
  				   (cmd->data->blocks - 1));
  
  		pack_size = cmd->data->blksz * BITS_PER_BYTE;
@@ -92,7 +92,7 @@
  			pack_size += MESON_MX_SDIO_RESPONSE_CRC16_BITS * 4;
  		else
  			pack_size += MESON_MX_SDIO_RESPONSE_CRC16_BITS * 1;
-@@ -215,19 +240,21 @@
+@@ -215,19 +240,21 @@ static void meson_mx_mmc_start_cmd(struc
  
  	spin_lock_irqsave(&host->irq_lock, irqflags);
  
@@ -117,7 +117,7 @@
  			       MESON_MX_SDIO_IRQS_CMD_INT,
  			       MESON_MX_SDIO_IRQS_CMD_INT);
  
-@@ -240,56 +267,108 @@
+@@ -240,56 +267,108 @@ static void meson_mx_mmc_start_cmd(struc
  	mod_timer(&host->cmd_timeout, jiffies + timeout);
  }
  
@@ -246,7 +246,7 @@
  
  	switch (ios->power_mode) {
  	case MMC_POWER_OFF:
-@@ -297,10 +376,10 @@
+@@ -297,10 +376,10 @@ static void meson_mx_mmc_set_ios(struct
  		fallthrough;
  	case MMC_POWER_UP:
  		if (!IS_ERR(mmc->supply.vmmc)) {
@@ -259,7 +259,7 @@
  				return;
  		}
  		break;
-@@ -336,34 +415,43 @@
+@@ -336,34 +415,43 @@ static int meson_mx_mmc_map_dma(struct m
  
  static void meson_mx_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
  {
@@ -317,7 +317,7 @@
  	u32 mult;
  	int i, resp[4];
  
-@@ -398,8 +486,11 @@
+@@ -398,8 +486,11 @@ static irqreturn_t meson_mx_mmc_process_
  	if (!cmd)
  		return IRQ_HANDLED;
  
@@ -330,7 +330,7 @@
  
  	if (cmd->data) {
  		if (!((irqs & MESON_MX_SDIO_IRQS_DATA_READ_CRC16_OK) ||
-@@ -443,13 +534,17 @@
+@@ -443,13 +534,17 @@ static irqreturn_t meson_mx_mmc_irq_thre
  	struct meson_mx_mmc_host *host = (void *) irq_data;
  	struct mmc_command *cmd = host->cmd, *next_cmd;
  
@@ -350,7 +350,7 @@
  				cmd->data->sg_len,
  				mmc_get_dma_dir(cmd->data));
  
-@@ -458,7 +553,7 @@
+@@ -458,7 +553,7 @@ static irqreturn_t meson_mx_mmc_irq_thre
  
  	next_cmd = meson_mx_mmc_get_next_cmd(cmd);
  	if (next_cmd)
@@ -359,7 +359,7 @@
  	else
  		meson_mx_mmc_request_done(host);
  
-@@ -468,11 +563,23 @@
+@@ -468,11 +563,23 @@ static irqreturn_t meson_mx_mmc_irq_thre
  static void meson_mx_mmc_timeout(struct timer_list *t)
  {
  	struct meson_mx_mmc_host *host = from_timer(host, t, cmd_timeout);
@@ -383,7 +383,7 @@
  	/* disable the CMD interrupt */
  	irqc = readl(host->base + MESON_MX_SDIO_IRQC);
  	irqc &= ~MESON_MX_SDIO_IRQC_ARC_CMD_INT_EN;
-@@ -480,17 +587,21 @@
+@@ -480,17 +587,21 @@ static void meson_mx_mmc_timeout(struct
  
  	spin_unlock_irqrestore(&host->irq_lock, irqflags);
  
@@ -415,7 +415,7 @@
  
  	host->cmd->error = -ETIMEDOUT;
  
-@@ -504,49 +615,62 @@
+@@ -504,49 +615,62 @@ static struct mmc_host_ops meson_mx_mmc_
  	.get_ro			= mmc_gpio_get_ro,
  };
  
@@ -504,7 +504,7 @@
  
  	mmc->max_req_size = MESON_MX_SDIO_BOUNCE_REQ_SIZE;
  	mmc->max_seg_size = mmc->max_req_size;
-@@ -559,150 +683,108 @@
+@@ -559,150 +683,108 @@ static int meson_mx_mmc_add_host(struct
  	mmc->max_blk_size /= BITS_PER_BYTE;
  
  	/* Get the min and max supported clock rates */
@@ -700,7 +700,7 @@
  	conf |= FIELD_PREP(MESON_MX_SDIO_CONF_CMD_ARGUMENT_BITS_MASK, 39);
  	conf |= FIELD_PREP(MESON_MX_SDIO_CONF_M_ENDIAN_MASK, 0x3);
  	conf |= FIELD_PREP(MESON_MX_SDIO_CONF_WRITE_NWR_MASK, 0x2);
-@@ -711,41 +793,48 @@
+@@ -711,41 +793,48 @@ static int meson_mx_mmc_probe(struct pla
  
  	meson_mx_mmc_soft_reset(host);
  

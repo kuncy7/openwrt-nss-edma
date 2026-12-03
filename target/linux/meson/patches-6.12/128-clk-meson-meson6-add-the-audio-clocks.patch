@@ -15,8 +15,6 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
  drivers/clk/meson/meson6.c | 283 +++++++++++++++++++++++++++++++++++++
  2 files changed, 284 insertions(+)
 
-diff --git a/drivers/clk/meson/Kconfig b/drivers/clk/meson/Kconfig
-index 23a8dfd9b..abadc43d1 100644
 --- a/drivers/clk/meson/Kconfig
 +++ b/drivers/clk/meson/Kconfig
 @@ -59,6 +59,7 @@ config COMMON_CLK_MESON6
@@ -27,8 +25,6 @@ index 23a8dfd9b..abadc43d1 100644
  	select MFD_SYSCON
  	help
  	  Support for the clock controller on AmLogic AML8726-MX (Meson6)
-diff --git a/drivers/clk/meson/meson6.c b/drivers/clk/meson/meson6.c
-index 272fd37a7..cd74fc8de 100644
 --- a/drivers/clk/meson/meson6.c
 +++ b/drivers/clk/meson/meson6.c
 @@ -23,6 +23,7 @@
@@ -51,7 +47,7 @@ index 272fd37a7..cd74fc8de 100644
  #define HHI_VIID_CLK_DIV		0x128
  #define HHI_VIID_CLK_CNTL		0x12c
  #define HHI_VID_CLK_DIV			0x164
-@@ -1481,6 +1487,239 @@ static const struct reset_control_ops meson6_clk_reset_ops = {
+@@ -1481,6 +1487,239 @@ static const struct reset_control_ops me
  	.deassert = meson6_clk_reset_deassert,
  };
  
@@ -291,7 +287,7 @@ index 272fd37a7..cd74fc8de 100644
  /* clocks which are not exposed through the DT binding, parents first */
  static struct clk_hw *meson6_internal_hws[] = {
  	&meson6_fixed_pll_dco.hw,
-@@ -1489,6 +1728,9 @@ static struct clk_hw *meson6_internal_hws[] = {
+@@ -1489,6 +1728,9 @@ static struct clk_hw *meson6_internal_hw
  	&meson6_cpu_in_div2.hw,
  	&meson6_cpu_in_div3.hw,
  	&meson6_cpu_scale_out_sel.hw,
@@ -301,7 +297,7 @@ index 272fd37a7..cd74fc8de 100644
  
  };
  
-@@ -1520,6 +1762,20 @@ static struct clk_hw *meson6_hw_clks[] = {
+@@ -1520,6 +1762,20 @@ static struct clk_hw *meson6_hw_clks[] =
  	[CLKID_UART2]			= &meson6_uart2.hw,
  	[CLKID_PERIPH]			= &meson6_periph_clk.hw,
  	[MESON6_CLKID_CLK_OUT3]		= &meson6_clk_out3.hw,
@@ -322,7 +318,7 @@ index 272fd37a7..cd74fc8de 100644
  	[CLKID_HDMI_PLL_DCO] = &meson6_hdmi_pll_dco.hw,
  	[CLKID_HDMI_PLL_LVDS_OUT] = &meson6_hdmi_pll_lvds_out.hw,
  	[CLKID_HDMI_PLL_HDMI_OUT] = &meson6_hdmi_pll_hdmi_out.hw,
-@@ -1639,6 +1895,21 @@ static struct clk_regmap *const meson6_clk_regmaps[] = {
+@@ -1639,6 +1895,21 @@ static struct clk_regmap *const meson6_c
  	&meson6_hdmi_pclk,
  	&meson6_gclk_venci_int,
  	&meson6_gclk_vencp_int,
@@ -344,7 +340,7 @@ index 272fd37a7..cd74fc8de 100644
  };
  
  static struct meson_clk_hw_data meson6_clk_hw_data = {
-@@ -1680,6 +1951,10 @@ static void __init meson6_clkc_init(struct device_node *np)
+@@ -1680,6 +1951,10 @@ static void __init meson6_clkc_init(stru
  	}
  
  	/* source and divider of CLK_OUT3 as set up by the vendor kernel */
@@ -355,7 +351,7 @@ index 272fd37a7..cd74fc8de 100644
  	regmap_update_bits(map, HHI_GEN_CLK_CNTL2, BIT(22) | GENMASK(18, 13),
  			   BIT(22));
  
-@@ -1716,6 +1991,14 @@ static void __init meson6_clkc_init(struct device_node *np)
+@@ -1716,6 +1991,14 @@ static void __init meson6_clkc_init(stru
  	clk_prepare_enable(meson6_gclk_venci_int.hw.clk);
  	clk_prepare_enable(meson6_gclk_vencp_int.hw.clk);
  

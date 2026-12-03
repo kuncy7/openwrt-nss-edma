@@ -33,11 +33,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  .../staging/media/meson/vdec/vdec_helpers.c   | 42 ++++++++++++++++---
  1 file changed, 36 insertions(+), 6 deletions(-)
 
-diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index 3debfce..cef46d2 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
-@@ -552,6 +552,24 @@ void amvdec_dst_buf_done(struct amvdec_session *sess,
+@@ -552,6 +552,24 @@ void amvdec_dst_buf_done(struct amvdec_s
  }
  EXPORT_SYMBOL_GPL(amvdec_dst_buf_done);
  
@@ -62,7 +60,7 @@ index 3debfce..cef46d2 100644
  void amvdec_dst_buf_done_offset(struct amvdec_session *sess,
  				struct vb2_v4l2_buffer *vbuf,
  				u32 offset, u32 field, bool allow_drop)
-@@ -566,20 +584,32 @@ void amvdec_dst_buf_done_offset(struct amvdec_session *sess,
+@@ -566,20 +584,32 @@ void amvdec_dst_buf_done_offset(struct a
  
  	spin_lock_irqsave(&sess->ts_spinlock, flags);
  
@@ -101,6 +99,3 @@ index 3debfce..cef46d2 100644
  		match = tmp;
  	}
  
--- 
-2.55.0.windows.3
-

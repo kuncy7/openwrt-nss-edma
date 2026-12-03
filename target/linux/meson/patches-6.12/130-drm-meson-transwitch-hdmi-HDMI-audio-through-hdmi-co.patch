@@ -12,8 +12,6 @@ codec-to-codec links only call hw_params on 6.12.
  drivers/gpu/drm/meson/meson_transwitch_hdmi.c | 104 +++++++++++++++++-
  2 files changed, 103 insertions(+), 2 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/Kconfig b/drivers/gpu/drm/meson/Kconfig
-index c106d8790..a5a2c8765 100644
 --- a/drivers/gpu/drm/meson/Kconfig
 +++ b/drivers/gpu/drm/meson/Kconfig
 @@ -38,4 +38,5 @@ config DRM_MESON_TRANSWITCH_HDMI
@@ -22,8 +20,6 @@ index c106d8790..a5a2c8765 100644
  	select CEC_CORE
 +	imply SND_SOC_HDMI_CODEC
  	select SND_SOC_HDMI_CODEC if SND_SOC
-diff --git a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
-index fc9083743..911b08fb1 100644
 --- a/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_transwitch_hdmi.c
 @@ -52,6 +52,10 @@ struct meson_txc_hdmi {
@@ -37,7 +33,7 @@ index fc9083743..911b08fb1 100644
  	/* Meson6: CEC controller in the HDMI TX register space */
  	void __iomem			*base;
  	struct cec_adapter		*cec_adap;
-@@ -663,6 +667,8 @@ static void meson_txc_hdmi_bridge_atomic_enable(struct drm_bridge *bridge,
+@@ -663,6 +667,8 @@ static void meson_txc_hdmi_bridge_atomic
  		colorimetry = HDMI_COLORIMETRY_NONE;
  	}
  
@@ -46,7 +42,7 @@ index fc9083743..911b08fb1 100644
  	drm_atomic_helper_connector_hdmi_update_infoframes(connector, state);
  
  	meson_txc_hdmi_sys5_reset_assert(priv);
-@@ -1238,7 +1244,6 @@ static int meson_txc_hdmi_write_infoframe(struct drm_bridge *bridge,
+@@ -1238,7 +1244,6 @@ static int meson_txc_hdmi_write_infofram
  	return 0;
  }
  
@@ -54,7 +50,7 @@ index fc9083743..911b08fb1 100644
  static u32 meson_txc_hdmi_hdmi_codec_calc_audio_n(struct hdmi_codec_params *hparms)
  {
  	u32 audio_n;
-@@ -1452,7 +1457,79 @@ static void meson_txc_hdmi_audio_shutdown(struct drm_connector *connector,
+@@ -1452,7 +1457,79 @@ static void meson_txc_hdmi_audio_shutdow
  	regmap_set_bits(priv->regmap, TX_PACKET_CONTROL_2,
  			TX_PACKET_CONTROL_2_AUDIO_REQUEST_DISABLE);
  }
@@ -135,7 +131,7 @@ index fc9083743..911b08fb1 100644
  
  static const struct drm_bridge_funcs meson_txc_hdmi_bridge_funcs = {
  	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
-@@ -1689,6 +1766,26 @@ static int meson_txc_hdmi_probe(struct platform_device *pdev)
+@@ -1689,6 +1766,26 @@ static int meson_txc_hdmi_probe(struct p
  
  	drm_bridge_add(&priv->bridge);
  
@@ -162,7 +158,7 @@ index fc9083743..911b08fb1 100644
  	if (priv->internal_phy) {
  		ret = meson_txc_cec_init(priv, dev);
  		if (ret)
-@@ -1702,6 +1799,9 @@ static void meson_txc_hdmi_remove(struct platform_device *pdev)
+@@ -1702,6 +1799,9 @@ static void meson_txc_hdmi_remove(struct
  {
  	struct meson_txc_hdmi *priv = platform_get_drvdata(pdev);
  

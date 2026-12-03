@@ -9,9 +9,9 @@ picture size by get_max_dpb_size(), and keeps
 max_reference <= max_dpb <= actual_dpb (at most 24). Do the same on
 Meson6.
 
---- a/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 21:22:57.519683500 +0100
-+++ b/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 21:36:28.729652200 +0100
-@@ -145,8 +145,38 @@
+--- a/drivers/staging/media/meson/vdec/codec_h264.c
++++ b/drivers/staging/media/meson/vdec/codec_h264.c
+@@ -145,8 +145,38 @@ struct codec_h264 {
  	u32 mb_width;
  	u32 mb_height;
  	u32 max_refs;
@@ -50,7 +50,7 @@ Meson6.
  static int codec_h264_can_recycle(struct amvdec_core *core)
  {
  	return !amvdec_read_dos(core, AV_SCRATCH_7) ||
-@@ -369,6 +399,29 @@
+@@ -369,6 +399,29 @@ static void codec_h264_resume(struct amv
  	/* End of ref MV */
  	amvdec_write_dos(core, AV_SCRATCH_4, h264->ref_paddr + h264->ref_size);
  
@@ -80,7 +80,7 @@ Meson6.
  	amvdec_write_dos(core, AV_SCRATCH_0, (h264->max_refs << 24) |
  					     (sess->num_dst_bufs << 16) |
  					     ((h264->max_refs - 1) << 8));
-@@ -397,6 +450,8 @@
+@@ -397,6 +450,8 @@ static void codec_h264_src_change(struct
  	h264->mb_height = mb_total / h264->mb_width;
  
  	h264->max_refs = ((parsed_info >> MAX_REF_BIT) & MAX_REF_MASK) + 1;

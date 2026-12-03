@@ -20,11 +20,9 @@ Signed-off-by: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
  drivers/gpu/drm/meson/meson_encoder_hdmi.c | 66 ++++++++++++++++------
  1 file changed, 49 insertions(+), 17 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index 2ad8383fc..e0e515582 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-@@ -193,13 +193,13 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+@@ -193,13 +193,13 @@ static void meson_encoder_hdmi_atomic_en
  {
  	struct meson_encoder_hdmi *encoder_hdmi = bridge_to_meson_encoder_hdmi(bridge);
  	struct drm_atomic_state *state = bridge_state->base.state;
@@ -39,7 +37,7 @@ index 2ad8383fc..e0e515582 100644
  	int vic;
  
  	connector = drm_atomic_get_new_connector_for_encoder(state, bridge->encoder);
-@@ -220,11 +220,21 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+@@ -220,11 +220,21 @@ static void meson_encoder_hdmi_atomic_en
  
  	dev_dbg(priv->dev, "\"%s\" vic %d\n", mode->name, vic);
  
@@ -63,7 +61,7 @@ index 2ad8383fc..e0e515582 100644
  
  	/* VENC + VENC-DVI Mode setup */
  	meson_venc_hdmi_mode_set(priv, vic, ycrcb_map, yuv420_mode, mode);
-@@ -232,17 +242,21 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+@@ -232,17 +242,21 @@ static void meson_encoder_hdmi_atomic_en
  	/* VCLK Set clock */
  	meson_encoder_hdmi_set_vclk(encoder_hdmi, mode);
  
@@ -96,7 +94,7 @@ index 2ad8383fc..e0e515582 100644
  
  	dev_dbg(priv->dev, "%s\n", priv->venc.hdmi_use_enci ? "VENCI" : "VENCP");
  
-@@ -265,7 +279,11 @@ static void meson_encoder_hdmi_atomic_disable(struct drm_bridge *bridge,
+@@ -265,7 +279,11 @@ static void meson_encoder_hdmi_atomic_di
  	writel_relaxed(0, priv->io_base + _REG(ENCP_VIDEO_EN));
  }
  
@@ -109,7 +107,7 @@ index 2ad8383fc..e0e515582 100644
  	MEDIA_BUS_FMT_YUV8_1X24,
  	MEDIA_BUS_FMT_UYVY8_1X16,
  	MEDIA_BUS_FMT_UYYVYY8_0_5X24,
-@@ -279,13 +297,27 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
+@@ -279,13 +297,27 @@ meson_encoder_hdmi_get_inp_bus_fmts(stru
  					u32 output_fmt,
  					unsigned int *num_input_fmts)
  {

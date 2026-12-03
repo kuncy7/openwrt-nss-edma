@@ -12,11 +12,9 @@ Port of Martin Blumenstingl d7320d57b6d and 05f867788be.
  drivers/gpu/drm/meson/meson_venc.c |  24 ++++-
  4 files changed, 324 insertions(+), 28 deletions(-)
 
-diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index 7aa461199..bea506326 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
-@@ -135,28 +135,68 @@ static struct regmap_config meson_regmap_config = {
+@@ -135,28 +135,68 @@ static struct regmap_config meson_regmap
  
  static void meson_vpu_init(struct meson_drm *priv)
  {
@@ -106,7 +104,7 @@ index 7aa461199..bea506326 100644
  }
  
  struct meson_drm_soc_attr {
-@@ -212,10 +252,59 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -212,10 +252,59 @@ static int meson_drv_bind_master(struct
  	priv->compat = match->compat;
  	priv->afbcd.ops = match->afbcd_ops;
  
@@ -167,7 +165,7 @@ index 7aa461199..bea506326 100644
  	}
  
  	priv->io_base = regs;
-@@ -230,7 +319,7 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -230,7 +319,7 @@ static int meson_drv_bind_master(struct
  		regs = devm_ioremap(dev, res->start, resource_size(res));
  		if (!regs) {
  			ret = -EADDRNOTAVAIL;
@@ -176,7 +174,7 @@ index 7aa461199..bea506326 100644
  		}
  
  		priv->hhi = devm_regmap_init_mmio(dev, regs,
-@@ -239,19 +328,19 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -239,19 +328,19 @@ static int meson_drv_bind_master(struct
  			dev_err(&pdev->dev,
  				"Couldn't create the HHI regmap\n");
  			ret = PTR_ERR(priv->hhi);
@@ -199,7 +197,7 @@ index 7aa461199..bea506326 100644
  	ret = meson_canvas_alloc(priv->canvas, &priv->canvas_id_vd1_0);
  	if (ret)
  		goto free_canvas_osd1;
-@@ -373,6 +462,8 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -373,6 +462,8 @@ free_canvas_vd1_0:
  	meson_canvas_free(priv->canvas, priv->canvas_id_vd1_0);
  free_canvas_osd1:
  	meson_canvas_free(priv->canvas, priv->canvas_id_osd1);
@@ -208,7 +206,7 @@ index 7aa461199..bea506326 100644
  free_drm:
  	drm_dev_put(drm);
  
-@@ -417,6 +508,8 @@ static void meson_drv_unbind(struct device *dev)
+@@ -417,6 +508,8 @@ static void meson_drv_unbind(struct devi
  
  	if (priv->afbcd.ops)
  		priv->afbcd.ops->exit(priv);
@@ -217,7 +215,7 @@ index 7aa461199..bea506326 100644
  }
  
  static const struct component_master_ops meson_drv_master_ops = {
-@@ -431,6 +524,8 @@ static int __maybe_unused meson_drv_pm_suspend(struct device *dev)
+@@ -431,6 +524,8 @@ static int __maybe_unused meson_drv_pm_s
  	if (!priv)
  		return 0;
  
@@ -226,7 +224,7 @@ index 7aa461199..bea506326 100644
  	return drm_mode_config_helper_suspend(priv->drm);
  }
  
-@@ -441,6 +536,7 @@ static int __maybe_unused meson_drv_pm_resume(struct device *dev)
+@@ -441,6 +536,7 @@ static int __maybe_unused meson_drv_pm_r
  	if (!priv)
  		return 0;
  
@@ -234,8 +232,6 @@ index 7aa461199..bea506326 100644
  	meson_vpu_init(priv);
  	meson_venc_init(priv);
  	meson_vpp_init(priv);
-diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index 4192b56c3..fdbd8a6aa 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
 @@ -7,9 +7,11 @@
@@ -294,11 +290,9 @@ index 4192b56c3..fdbd8a6aa 100644
  	/* Components Data */
  	struct {
  		bool osd1_enabled;
-diff --git a/drivers/gpu/drm/meson/meson_vclk.c b/drivers/gpu/drm/meson/meson_vclk.c
-index dfe0c28a0..e386f0be7 100644
 --- a/drivers/gpu/drm/meson/meson_vclk.c
 +++ b/drivers/gpu/drm/meson/meson_vclk.c
-@@ -733,6 +733,11 @@ meson_vclk_dmt_supported_freq(struct meson_drm *priv, unsigned long long freq)
+@@ -733,6 +733,11 @@ meson_vclk_dmt_supported_freq(struct mes
  			return MODE_CLOCK_HIGH;
  	}
  
@@ -310,7 +304,7 @@ index dfe0c28a0..e386f0be7 100644
  	if (meson_hdmi_pll_find_params(priv, freq, &m, &frac, &od))
  		return MODE_OK;
  
-@@ -816,6 +821,11 @@ meson_vclk_vic_supported_freq(struct meson_drm *priv,
+@@ -816,6 +821,11 @@ meson_vclk_vic_supported_freq(struct mes
  			return MODE_CLOCK_HIGH;
  	}
  
@@ -322,7 +316,7 @@ index dfe0c28a0..e386f0be7 100644
  	for (i = 0 ; params[i].pixel_freq ; ++i) {
  		if (meson_vclk_freqs_are_matching_param(i, phy_freq, vclk_freq))
  			return MODE_OK;
-@@ -1045,6 +1055,130 @@ static void meson_vclk_set(struct meson_drm *priv,
+@@ -1045,6 +1055,130 @@ static void meson_vclk_set(struct meson_
  	regmap_update_bits(priv->hhi, HHI_VID_CLK_CNTL, VCLK_EN, VCLK_EN);
  }
  
@@ -453,7 +447,7 @@ index dfe0c28a0..e386f0be7 100644
  void meson_vclk_setup(struct meson_drm *priv, unsigned int target,
  		      unsigned long long phy_freq, unsigned long long vclk_freq,
  		      unsigned long long venc_freq, unsigned long long dac_freq,
-@@ -1055,6 +1189,20 @@ void meson_vclk_setup(struct meson_drm *priv, unsigned int target,
+@@ -1055,6 +1189,20 @@ void meson_vclk_setup(struct meson_drm *
  	unsigned long long hdmi_tx_div;
  	unsigned long long venc_div;
  
@@ -474,11 +468,9 @@ index dfe0c28a0..e386f0be7 100644
  	if (target == MESON_VCLK_TARGET_CVBS) {
  		meson_venci_cvbs_clock_config(priv);
  		return;
-diff --git a/drivers/gpu/drm/meson/meson_venc.c b/drivers/gpu/drm/meson/meson_venc.c
-index 805751b9e..d834359c1 100644
 --- a/drivers/gpu/drm/meson/meson_venc.c
 +++ b/drivers/gpu/drm/meson/meson_venc.c
-@@ -1954,14 +1954,34 @@ void meson_venc_enable_vsync(struct meson_drm *priv)
+@@ -1954,14 +1954,34 @@ void meson_venc_enable_vsync(struct meso
  			       priv->io_base + _REG(VENC_INTCTRL));
  	}
  

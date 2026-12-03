@@ -13,8 +13,6 @@ sequence, only for amlogic,meson6-mali.
  drivers/gpu/drm/lima/lima_device.c | 130 +++++++++++++++++++++++++++++
  1 file changed, 130 insertions(+)
 
-diff --git a/drivers/gpu/drm/lima/lima_device.c b/drivers/gpu/drm/lima/lima_device.c
-index 7c873e62c..6b492b81d 100644
 --- a/drivers/gpu/drm/lima/lima_device.c
 +++ b/drivers/gpu/drm/lima/lima_device.c
 @@ -7,6 +7,9 @@
@@ -35,7 +33,7 @@ index 7c873e62c..6b492b81d 100644
  
  struct lima_ip_desc {
  	char *name;
-@@ -352,6 +356,130 @@ static void lima_fini_pp_pipe(struct lima_device *dev)
+@@ -352,6 +356,130 @@ static void lima_fini_pp_pipe(struct lim
  	lima_sched_pipe_fini(pipe);
  }
  
@@ -166,7 +164,7 @@ index 7c873e62c..6b492b81d 100644
  int lima_device_init(struct lima_device *ldev)
  {
  	struct platform_device *pdev = to_platform_device(ldev->dev);
-@@ -394,6 +522,8 @@ int lima_device_init(struct lima_device *ldev)
+@@ -394,6 +522,8 @@ int lima_device_init(struct lima_device
  		goto err_out3;
  	}
  
@@ -175,6 +173,3 @@ index 7c873e62c..6b492b81d 100644
  	for (i = 0; i < lima_ip_num; i++) {
  		err = lima_init_ip(ldev, i);
  		if (err)
--- 
-2.53.0
-

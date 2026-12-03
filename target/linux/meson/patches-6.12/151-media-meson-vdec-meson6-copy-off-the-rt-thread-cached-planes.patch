@@ -20,9 +20,9 @@ for the CPU before the copy and back for the device after it: reading a
 cached source is much faster (measured on 14.11 with a 1080p picture:
 ~40 % less than from write-combined memory).
 
---- a/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 23:44:06.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.c	2026-11-20 12:52:14.979542000 +0100
-@@ -206,6 +206,8 @@
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -206,6 +206,8 @@ static void vdec_drain_work(struct work_
  	}
  	sess->last_sent = 1;
  	v4l2_event_queue_fh(&sess->fh, &ev);
@@ -31,7 +31,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  	v4l2_m2m_last_buffer_done(sess->m2m_ctx, vbuf);
  	return;
  
-@@ -535,6 +537,8 @@
+@@ -535,6 +537,8 @@ static void vdec_stop_streaming(struct v
  	 */
  	WRITE_ONCE(sess->isr_stop, true);
  	synchronize_irq(core->irq);
@@ -40,7 +40,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  
  	cancel_delayed_work_sync(&sess->drain_work);
  	vdec_reset_drain(sess);
-@@ -1069,6 +1073,9 @@
+@@ -1069,6 +1073,9 @@ static int vdec_open(struct file *file)
  	INIT_LIST_HEAD(&sess->bufs_recycle);
  	INIT_WORK(&sess->esparser_queue_work, esparser_queue_all_src);
  	INIT_DELAYED_WORK(&sess->drain_work, vdec_drain_work);
@@ -50,9 +50,9 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  	mutex_init(&sess->lock);
  	mutex_init(&sess->bufs_recycle_lock);
  	spin_lock_init(&sess->ts_spinlock);
---- a/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 23:44:15.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec.h	2026-11-20 12:52:14.937903300 +0100
-@@ -315,6 +315,13 @@
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -315,6 +315,13 @@ struct amvdec_session {
  	void *m6_vaddr[VB2_MAX_FRAME][3];
  	dma_addr_t m6_paddr[VB2_MAX_FRAME][3];
  	size_t m6_size[VB2_MAX_FRAME][3];
@@ -66,8 +66,8 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  
  	enum amvdec_status status;
  	void *priv;
---- a/drivers/staging/media/meson/vdec/vdec_helpers.c	2026-11-19 16:55:04.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec_helpers.c	2026-11-20 12:53:11.315875900 +0100
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.c
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
 @@ -7,6 +7,8 @@
  #include <linux/gcd.h>
  #include <linux/ktime.h>
@@ -77,7 +77,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  #ifdef CONFIG_KERNEL_MODE_NEON
  #include <asm/neon.h>
  #include <asm/simd.h>
-@@ -296,20 +298,29 @@
+@@ -296,20 +298,29 @@ static dma_addr_t amvdec_pic_paddr(struc
  		return vb2_dma_contig_plane_dma_addr(vb, plane);
  
  	if (sess->m6_vaddr[idx][plane] && sess->m6_size[idx][plane] != size) {
@@ -113,7 +113,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  	}
  
  	return sess->m6_paddr[idx][plane];
-@@ -323,9 +334,11 @@
+@@ -323,9 +334,11 @@ void amvdec_m6_free_pics(struct amvdec_s
  		for (p = 0; p < 3; p++) {
  			if (!sess->m6_vaddr[i][p])
  				continue;
@@ -128,7 +128,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  			sess->m6_vaddr[i][p] = NULL;
  		}
  }
-@@ -376,10 +389,16 @@
+@@ -376,10 +389,16 @@ static void meson6_copy_planes(struct am
  	for (i = 0; i < vb->num_planes && i < 3; i++) {
  		void *dst = vb2_plane_vaddr(vb, i);
  		void *src = sess->m6_vaddr[vb->index][i];
@@ -148,7 +148,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  	}
  
  	if (vbuf->sequence == 0)
-@@ -388,6 +407,44 @@
+@@ -388,6 +407,44 @@ static void meson6_copy_planes(struct am
  			 ktime_us_delta(ktime_get(), t0));
  }
  
@@ -193,7 +193,7 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  static void dst_buf_done(struct amvdec_session *sess,
  			 struct vb2_v4l2_buffer *vbuf,
  			 u32 field, u64 timestamp,
-@@ -433,10 +490,22 @@
+@@ -433,10 +490,22 @@ static void dst_buf_done(struct amvdec_s
  	dev_dbg(dev, "Buffer %u done, ts = %llu, flags = %08X\n",
  		vbuf->vb2_buf.index, timestamp, flags);
  	vbuf->field = field;
@@ -218,8 +218,8 @@ cached source is much faster (measured on 14.11 with a 1080p picture:
  	/* Buffer done probably means the vififo got freed */
  	schedule_work(&sess->esparser_queue_work);
  }
---- a/drivers/staging/media/meson/vdec/vdec_helpers.h	2026-11-19 16:55:04.000000000 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec_helpers.h	2026-11-20 12:52:14.939908200 +0100
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.h
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.h
 @@ -17,6 +17,7 @@
   * @reg_num: number of contiguous registers after each reg_base (including it)
   */

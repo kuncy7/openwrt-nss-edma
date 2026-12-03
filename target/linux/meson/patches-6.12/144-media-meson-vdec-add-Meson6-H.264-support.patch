@@ -25,8 +25,8 @@ clearing the recycle registers like the vendor stream_switching_done();
 the firmware follows with CMD_SRC_CHANGE. Commands 4/5 (slice groups,
 reserved) are ignored silently.
 
---- a/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 16:46:56.891016600 +0100
-+++ b/drivers/staging/media/meson/vdec/codec_h264.c	2026-11-19 16:47:43.270573400 +0100
+--- a/drivers/staging/media/meson/vdec/codec_h264.c
++++ b/drivers/staging/media/meson/vdec/codec_h264.c
 @@ -4,6 +4,7 @@
   * Author: Maxime Jourdan <mjourdan@baylibre.com>
   */
@@ -43,7 +43,7 @@ reserved) are ignored silently.
  #define CMD_FATAL_ERROR		6
  #define CMD_BAD_WIDTH		7
  #define CMD_BAD_HEIGHT		8
-@@ -163,6 +165,45 @@
+@@ -163,6 +165,45 @@ static void codec_h264_recycle(struct am
  		amvdec_write_dos(core, AV_SCRATCH_8, buf_idx + 1);
  }
  
@@ -89,7 +89,7 @@ reserved) are ignored silently.
  static int codec_h264_start(struct amvdec_session *sess)
  {
  	u32 workspace_offset;
-@@ -182,6 +223,9 @@
+@@ -182,6 +223,9 @@ static int codec_h264_start(struct amvde
  	if (!h264->sei_vaddr)
  		return -ENOMEM;
  
@@ -99,7 +99,7 @@ reserved) are ignored silently.
  	amvdec_write_dos_bits(core, POWER_CTL_VLD, BIT(9) | BIT(6));
  
  	workspace_offset = h264->workspace_paddr - WORKSPACE_BUF_OFFSET;
-@@ -190,6 +234,18 @@
+@@ -190,6 +234,18 @@ static int codec_h264_start(struct amvde
  	amvdec_write_dos(core, AV_SCRATCH_I, h264->sei_paddr -
  					     workspace_offset);
  
@@ -118,7 +118,7 @@ reserved) are ignored silently.
  	/* Enable "error correction" */
  	amvdec_write_dos(core, AV_SCRATCH_F,
  			 (amvdec_read_dos(core, AV_SCRATCH_F) & 0xffffffc3) |
-@@ -442,7 +498,21 @@
+@@ -442,7 +498,21 @@ static irqreturn_t codec_h264_threaded_i
  		size = (amvdec_read_dos(core, AV_SCRATCH_1) + 1) * 16;
  		dev_err(core->dev, "Unsupported video height: %u\n", size);
  		goto abort;
@@ -140,8 +140,8 @@ reserved) are ignored silently.
  	case 9:
  		break;
  	default:
---- a/drivers/staging/media/meson/vdec/vdec_platform.c	2026-11-19 16:46:57.023424900 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec_platform.c	2026-11-19 16:47:04.605299100 +0100
+--- a/drivers/staging/media/meson/vdec/vdec_platform.c
++++ b/drivers/staging/media/meson/vdec/vdec_platform.c
 @@ -17,9 +17,27 @@
   * Meson6: the MPEG-1/2 microcode of the vendor kernel
   * (drivers/amlogic/amports/m6/ucode/mpeg12/vmpeg12_mc.c) uses the same
@@ -170,9 +170,9 @@ reserved) are ignored silently.
  		.pixfmt = V4L2_PIX_FMT_MPEG1,
  		.min_buffers = 8,
  		.max_buffers = 8,
---- a/drivers/staging/media/meson/vdec/vdec_1.c	2026-11-19 17:03:25.404193900 +0100
-+++ b/drivers/staging/media/meson/vdec/vdec_1.c	2026-11-19 17:03:30.500531000 +0100
-@@ -184,9 +184,13 @@
+--- a/drivers/staging/media/meson/vdec/vdec_1.c
++++ b/drivers/staging/media/meson/vdec/vdec_1.c
+@@ -184,9 +184,13 @@ static int vdec_1_start(struct amvdec_se
  	struct amvdec_core *core = sess->core;
  	struct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;
  

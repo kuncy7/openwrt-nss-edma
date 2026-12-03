@@ -18,11 +18,9 @@ output: about 8 ms for a 576p picture on the WeTek Play.
  .../staging/media/meson/vdec/vdec_helpers.h   |   2 +
  4 files changed, 136 insertions(+), 4 deletions(-)
 
-diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
-index be2a275c4..696bf9dc1 100644
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
-@@ -380,6 +380,7 @@ static void vdec_free_canvas(struct amvdec_session *sess)
+@@ -380,6 +380,7 @@ static void vdec_free_canvas(struct amvd
  		meson_canvas_free(sess->core->canvas, sess->canvas_alloc[i]);
  
  	sess->canvas_num = 0;
@@ -30,8 +28,6 @@ index be2a275c4..696bf9dc1 100644
  }
  
  static void vdec_reset_timestamps(struct amvdec_session *sess)
-diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
-index 258685177..446be68d3 100644
 --- a/drivers/staging/media/meson/vdec/vdec.h
 +++ b/drivers/staging/media/meson/vdec/vdec.h
 @@ -278,6 +278,16 @@ struct amvdec_session {
@@ -51,8 +47,6 @@ index 258685177..446be68d3 100644
  	enum amvdec_status status;
  	void *priv;
  };
-diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index dc944b767..eb3818a86 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
 @@ -5,6 +5,12 @@
@@ -68,7 +62,7 @@ index dc944b767..eb3818a86 100644
  #include <media/v4l2-mem2mem.h>
  #include <media/v4l2-event.h>
  #include <media/videobuf2-dma-contig.h>
-@@ -77,6 +83,9 @@ u32 amvdec_am21c_size(u32 width, u32 height)
+@@ -77,6 +83,9 @@ u32 amvdec_am21c_size(u32 width, u32 hei
  }
  EXPORT_SYMBOL_GPL(amvdec_am21c_size);
  
@@ -78,7 +72,7 @@ index dc944b767..eb3818a86 100644
  static int canvas_alloc(struct amvdec_session *sess, u8 *canvas_id)
  {
  	int ret;
-@@ -108,8 +117,9 @@ static int set_canvas_yuv420m(struct amvdec_session *sess,
+@@ -108,8 +117,9 @@ static int set_canvas_yuv420m(struct amv
  		if (ret)
  			return ret;
  
@@ -90,7 +84,7 @@ index dc944b767..eb3818a86 100644
  	}
  
  	/* Y plane */
-@@ -152,8 +162,9 @@ static int set_canvas_nv12m(struct amvdec_session *sess,
+@@ -152,8 +162,9 @@ static int set_canvas_nv12m(struct amvde
  		if (ret)
  			return ret;
  
@@ -102,7 +96,7 @@ index dc944b767..eb3818a86 100644
  	}
  
  	/* Y plane */
-@@ -270,6 +281,112 @@ void amvdec_remove_ts(struct amvdec_session *sess, u64 ts)
+@@ -270,6 +281,112 @@ unlock:
  }
  EXPORT_SYMBOL_GPL(amvdec_remove_ts);
  
@@ -215,7 +209,7 @@ index dc944b767..eb3818a86 100644
  static void dst_buf_done(struct amvdec_session *sess,
  			 struct vb2_v4l2_buffer *vbuf,
  			 u32 field, u64 timestamp,
-@@ -314,6 +431,8 @@ static void dst_buf_done(struct amvdec_session *sess,
+@@ -314,6 +431,8 @@ static void dst_buf_done(struct amvdec_s
  	dev_dbg(dev, "Buffer %u done, ts = %llu, flags = %08X\n",
  		vbuf->vb2_buf.index, timestamp, flags);
  	vbuf->field = field;
@@ -224,8 +218,6 @@ index dc944b767..eb3818a86 100644
  	v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
  
  	/* Buffer done probably means the vififo got freed */
-diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.h b/drivers/staging/media/meson/vdec/vdec_helpers.h
-index 4bf3e61d0..e6bec8026 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.h
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.h
 @@ -16,6 +16,8 @@
@@ -237,6 +229,3 @@ index 4bf3e61d0..e6bec8026 100644
  int amvdec_set_canvases(struct amvdec_session *sess,
  			u32 reg_base[], u32 reg_num[]);
  
--- 
-2.53.0
-

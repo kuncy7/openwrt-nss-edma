@@ -13,10 +13,9 @@ start, run - so that decoding resumes from the current VIFIFO position.
 The canvas registers are saved at start since the firmware reuses
 AV_SCRATCH_4..7 for picture information.
 
-diff -urN a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/media/meson/vdec/codec_mpeg12.c
---- a/drivers/staging/media/meson/vdec/codec_mpeg12.c	2026-11-19 08:51:08.341931505 +0000
-+++ b/drivers/staging/media/meson/vdec/codec_mpeg12.c	2026-11-19 08:51:08.356044082 +0000
-@@ -40,6 +40,9 @@
+--- a/drivers/staging/media/meson/vdec/codec_mpeg12.c
++++ b/drivers/staging/media/meson/vdec/codec_mpeg12.c
+@@ -40,6 +40,9 @@ struct codec_mpeg12 {
  	/* Buffer for the MPEG1/2 Workspace */
  	void	  *workspace_vaddr;
  	dma_addr_t workspace_paddr;
@@ -26,7 +25,7 @@ diff -urN a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/me
  };
  
  static const u8 eos_sequence[SZ_1K] = { 0x00, 0x00, 0x01, 0xB7 };
-@@ -64,7 +67,7 @@
+@@ -64,7 +67,7 @@ static int codec_mpeg12_start(struct amv
  {
  	struct amvdec_core *core = sess->core;
  	struct codec_mpeg12 *mpeg12;
@@ -35,7 +34,7 @@ diff -urN a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/me
  
  	mpeg12 = kzalloc(sizeof(*mpeg12), GFP_KERNEL);
  	if (!mpeg12)
-@@ -85,6 +88,10 @@
+@@ -85,6 +88,10 @@ static int codec_mpeg12_start(struct amv
  	if (ret)
  		goto free_workspace;
  
@@ -46,7 +45,7 @@ diff -urN a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/me
  	amvdec_write_dos(core, POWER_CTL_VLD, BIT(4));
  	amvdec_write_dos(core, MREG_CO_MV_START,
  			 mpeg12->workspace_paddr + WORKSPACE_OFFSET);
-@@ -199,6 +206,64 @@
+@@ -199,6 +206,64 @@ static irqreturn_t codec_mpeg12_isr(stru
  	return IRQ_WAKE_THREAD;
  }
  
@@ -111,17 +110,16 @@ diff -urN a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/me
  struct amvdec_codec_ops codec_mpeg12_ops = {
  	.start = codec_mpeg12_start,
  	.stop = codec_mpeg12_stop,
-@@ -206,5 +271,6 @@
+@@ -206,5 +271,6 @@ struct amvdec_codec_ops codec_mpeg12_ops
  	.threaded_isr = codec_mpeg12_threaded_isr,
  	.can_recycle = codec_mpeg12_can_recycle,
  	.recycle = codec_mpeg12_recycle,
 +	.watchdog = codec_mpeg12_watchdog,
  	.eos_sequence = codec_mpeg12_eos_sequence,
  };
-diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
---- a/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 08:51:08.341332385 +0000
-+++ b/drivers/staging/media/meson/vdec/vdec.c	2026-11-19 08:51:08.349723015 +0000
-@@ -60,6 +60,14 @@
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -60,6 +60,14 @@ static int vdec_recycle_thread(void *dat
  
  	while (!kthread_should_stop()) {
  		mutex_lock(&sess->bufs_recycle_lock);
@@ -136,10 +134,9 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meso
  		list_for_each_entry_safe(tmp, n, &sess->bufs_recycle, list) {
  			if (!codec_ops->can_recycle(core))
  				break;
-diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
---- a/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 08:51:08.340902097 +0000
-+++ b/drivers/staging/media/meson/vdec/vdec.h	2026-11-19 08:51:08.347014472 +0000
-@@ -120,6 +120,8 @@
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -120,6 +120,8 @@ struct amvdec_ops {
   *		 a dst buffer
   * @recycle: optional call to tell the codec to recycle a dst buffer. Must go
   *	     in pair with @can_recycle
@@ -148,7 +145,7 @@ diff -urN a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meso
   * @drain: optional call if the codec has a custom way of draining
   * @resume: optional call to resume after a resolution change
   * @eos_sequence: optional call to get an end sequence to send to esparser
-@@ -135,6 +137,7 @@
+@@ -135,6 +137,7 @@ struct amvdec_codec_ops {
  	u32 (*num_pending_bufs)(struct amvdec_session *sess);
  	int (*can_recycle)(struct amvdec_core *core);
  	void (*recycle)(struct amvdec_core *core, u32 buf_idx);

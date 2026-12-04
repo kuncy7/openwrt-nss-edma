@@ -16,7 +16,7 @@ Signed-off-by: Michal <kofec@poczta.fm>
 ---
 --- a/drivers/clk/meson/meson6.c
 +++ b/drivers/clk/meson/meson6.c
-@@ -317,17 +317,75 @@
+@@ -317,17 +317,75 @@ static struct clk_regmap meson6_sys_pll_
  	},
  };
  

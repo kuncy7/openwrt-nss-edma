@@ -16,7 +16,7 @@ Signed-off-by: Michal <kofec@poczta.fm>
 ---
 --- a/drivers/gpu/drm/display/drm_bridge_connector.c
 +++ b/drivers/gpu/drm/display/drm_bridge_connector.c
-@@ -486,6 +486,12 @@
+@@ -486,6 +486,12 @@ struct drm_connector *drm_bridge_connect
  	if (ret)
  		return ERR_PTR(ret);
  

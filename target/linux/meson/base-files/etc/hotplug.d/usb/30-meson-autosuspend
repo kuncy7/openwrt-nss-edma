@@ -1,4 +1,19 @@
-# USB devices plugged later: allow runtime suspend (see meson-powersave)
+# USB devices plugged later: allow runtime suspend (see meson-powersave),
+# except HID devices (keyboards, remote receivers): they do not always come
+# back from suspend on dwc2. The interface events come after the device
+# event, so a HID interface switches its device back to "on".
 [ "$ACTION" = add ] || exit 0
-[ -w "/sys$DEVPATH/power/control" ] && echo auto > "/sys$DEVPATH/power/control"
+case "$DEVTYPE" in
+usb_device)
+	[ -w "/sys$DEVPATH/power/control" ] && echo auto > "/sys$DEVPATH/power/control"
+	;;
+usb_interface)
+	case "$INTERFACE" in
+	3/*)
+		dev="/sys${DEVPATH%/*}"
+		[ -w "$dev/power/control" ] && echo on > "$dev/power/control"
+		;;
+	esac
+	;;
+esac
 exit 0

@@ -1,7 +1,11 @@
 #!/bin/sh /etc/rc.common
 # WeTek Play: keep the box cool when idle.
-# - CPU up to 792 MHz: VCCK stays at 1.01 V (1.24-1.32 V above); without a
-#   heatsink the SoC reached the 110 C critical trip under load. Also calm
+# - No CPU cap any more (was 792 MHz): the box has a heatsink on the SoC and
+#   the thermal zone throttles from 80 C (passive trip). To cap it again, e.g.
+#   on a board without a heatsink:
+#     uci set system.powersave=powersave
+#     uci set system.powersave.cpu_max_khz=792000; uci commit system
+#   Also calm
 #   ondemand (100 ms sampling, down_factor 4) instead of the default 20 ms
 #   (2 ticks at HZ=100) which oscillated 10-25x/s during 25 fps TV playback.
 # - USB devices and hubs autosuspend: an awake hub makes dwc2 raise ~8000
@@ -9,6 +13,9 @@
 #   cores idling in WFI). The internal hub on port B resumes cleanly only
 #   with patch 160 (port suspended without clock gating): ~0.2 s instead
 #   of a hub and device reset.
+#   Not for HID devices (keyboards, remote receivers): a 2.4 GHz keyboard
+#   receiver directly on the root port did not come back from suspend on
+#   dwc2 and was reset every ~47 s (kofec/openwrt-wetek-packages#1).
 # - Disks after 60 s idle, not 2 s: a mounted stick does not go to sleep
 #   between every few reads.
 # - Disable drm_kms_helper periodic 10 s output polling: dw-hdmi already uses
@@ -17,12 +24,19 @@
 
 START=99
 
-start() {
-	local p
+usb_has_hid() {
+	grep -qx 03 "$1"/*:*/bInterfaceClass 2>/dev/null
+}
 
-	for p in /sys/devices/system/cpu/cpufreq/policy*; do
-		[ -w "$p/scaling_max_freq" ] && echo 792000 > "$p/scaling_max_freq"
-	done
+start() {
+	local p d cap
+
+	cap=$(uci -q get system.powersave.cpu_max_khz)
+	if [ -n "$cap" ]; then
+		for p in /sys/devices/system/cpu/cpufreq/policy*; do
+			[ -w "$p/scaling_max_freq" ] && echo "$cap" > "$p/scaling_max_freq"
+		done
+	fi
 	if [ -d /sys/devices/system/cpu/cpufreq/ondemand ]; then
 		[ -w /sys/devices/system/cpu/cpufreq/ondemand/sampling_rate ] && \
 			echo 100000 > /sys/devices/system/cpu/cpufreq/ondemand/sampling_rate
@@ -32,7 +46,12 @@ start() {
 	[ -w /sys/module/drm_kms_helper/parameters/poll ] && \
 		echo N > /sys/module/drm_kms_helper/parameters/poll
 	for p in /sys/bus/usb/devices/*/power/control; do
-		echo auto > "$p"
+		d=${p%/power/control}
+		if usb_has_hid "$d"; then
+			echo on > "$p"
+		else
+			echo auto > "$p"
+		fi
 	done
 	for p in /sys/block/sd*/device/power; do
 		[ -d "$p" ] || continue

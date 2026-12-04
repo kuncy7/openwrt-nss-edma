@@ -1,0 +1,97 @@
+From: Michal <kofec@poczta.fm>
+Subject: [PATCH] clk: meson: meson6: set the system PLL output divider to 1
+
+meson6.c treated the system PLL output divider (OD, HHI_SYS_PLL_CNTL bits
+17:16) as read-only and assumed the boot loader leaves it at /1, as the
+WeTek Play one does. The MyGica ATV520E boot loader leaves it at /2
+(HHI_SYS_PLL_CNTL = 0x8001023f), so with the PLL limited to 1512 MHz every
+CPU rate above 756 MHz ended at 756 MHz (kofec/openwrt-wetek-packages#1).
+
+Choose rates as if OD were /1 and clear it in .set_rate. The clock core
+sends PRE_RATE_CHANGE to cpu_scale_out_sel first, so the CPU is already
+parked on the crystal when OD (and the PLL) change. .recalc_rate still
+reads the register, so the reported rate is right until the first change.
+
+Signed-off-by: Michal <kofec@poczta.fm>
+---
+--- a/drivers/clk/meson/meson6.c
++++ b/drivers/clk/meson/meson6.c
+@@ -317,17 +317,75 @@
+ 	},
+ };
+ 
++/*
++ * The output divider of the system PLL (OD, bits 17:16) is not used for CPU
++ * rates: they come from the PLL (768..1512 MHz) and the post dividers. The
++ * WeTek Play boot loader leaves it at /1, but others do not: the MyGica
++ * ATV520E starts with OD = /2, which capped the CPU at 756 MHz. Choose rates
++ * as if OD were /1 and set it to /1 whenever the PLL changes; the CPU is
++ * parked on the crystal by the cpu_scale_out_sel notifier at that point.
++ */
++static unsigned long meson6_sys_pll_od_recalc_rate(struct clk_hw *hw,
++						   unsigned long parent_rate)
++{
++	struct clk_regmap *clk = to_clk_regmap(hw);
++	struct clk_regmap_div_data *div = clk_get_regmap_div_data(clk);
++	unsigned int val;
++
++	if (regmap_read(clk->map, div->offset, &val))
++		return 0;
++
++	return parent_rate >> ((val >> div->shift) & clk_div_mask(div->width));
++}
++
++static int meson6_sys_pll_od_determine_rate(struct clk_hw *hw,
++					    struct clk_rate_request *req)
++{
++	struct clk_hw *parent = clk_hw_get_parent(hw);
++	struct clk_rate_request preq;
++	int ret;
++
++	if (!parent)
++		return -EINVAL;
++
++	clk_hw_forward_rate_request(hw, req, parent, &preq, req->rate);
++	ret = __clk_determine_rate(parent, &preq);
++	if (ret)
++		return ret;
++
++	req->best_parent_hw = parent;
++	req->best_parent_rate = preq.rate;
++	req->rate = preq.rate;
++
++	return 0;
++}
++
++static int meson6_sys_pll_od_set_rate(struct clk_hw *hw, unsigned long rate,
++				      unsigned long parent_rate)
++{
++	struct clk_regmap *clk = to_clk_regmap(hw);
++	struct clk_regmap_div_data *div = clk_get_regmap_div_data(clk);
++
++	return regmap_update_bits(clk->map, div->offset,
++				  clk_div_mask(div->width) << div->shift, 0);
++}
++
++static const struct clk_ops meson6_sys_pll_od_ops = {
++	.recalc_rate	= meson6_sys_pll_od_recalc_rate,
++	.determine_rate	= meson6_sys_pll_od_determine_rate,
++	.set_rate	= meson6_sys_pll_od_set_rate,
++};
++
+ static struct clk_regmap meson6_sys_pll = {
+ 	.data = &(struct clk_regmap_div_data){
+ 		.offset = HHI_SYS_PLL_CNTL,
+ 		.shift = 16,
+ 		.width = 2,
+-		/* stays at 1 as set by the boot loader */
+-		.flags = CLK_DIVIDER_POWER_OF_TWO | CLK_DIVIDER_READ_ONLY,
++		.flags = CLK_DIVIDER_POWER_OF_TWO,
+ 	},
+ 	.hw.init = &(struct clk_init_data){
+ 		.name = "sys_pll",
+-		.ops = &clk_regmap_divider_ro_ops,
++		.ops = &meson6_sys_pll_od_ops,
+ 		.parent_hws = (const struct clk_hw *[]) {
+ 			&meson6_sys_pll_dco.hw
+ 		},

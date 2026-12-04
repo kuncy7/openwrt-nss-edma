@@ -44,8 +44,9 @@ Working on the hardware:
 - sysupgrade (whole card or partition by partition, configuration kept)
 - Docker, with its data on the overlay
 - HDMI output: DRM/KMS (`meson-drm` with the TranSwitch HDMI transmitter),
-  EDID, framebuffer console at 1080p60 (480p/576p, 720p/1080i and 1080p
-  modes only, like the vendor kernel)
+  EDID, AVI/SPD/audio InfoFrames, HPD hot-plug, framebuffer console at
+  1080p60 (480p/576p, 720p/1080i and 1080p modes only, like the vendor
+  kernel)
 - HDMI CEC (`/dev/cec0`): tested with a Sony TV (power status, OSD name,
   Image View On, Standby — the TV only accepts Standby after Active Source;
   includes RX stall recovery and automatic hardware reset on wedged RX)
@@ -108,6 +109,16 @@ Meson6 device tree is removed upstream from 6.13 on):
 | `155-drm-v4l2-meson6-byte-order.patch` | zero-copy Meson6 byte order: `V4L2_PIX_FMT_NV12M_AMLOGIC_M6` (`AM12`) + `DRM_FORMAT_MOD_AMLOGIC_MESON6_SWAP64`, bypassing private buffers and NEON copy |
 | `156-drm-meson-transwitch-hdmi-meson6-cec-hw-reset.patch` | automatic hardware reset of the Meson6 CEC controller when RX wedges (`status 0` with `NUM_MSG > 0`), preserving logical address |
 | `157-drm-meson-vd1-div0-and-bob-deinterlace.patch` | VD1 zero-size division-by-zero guard and hardware bob deinterlacing (`SWAP64_TFF`/`SWAP64_BFF` modifiers, half-height vertical scaler with `IT2P`/`IB2P` phases) |
+| `158-drm-meson-transwitch-hdmi-meson6-cec-rx-one-work.patch` | Meson6 CEC reception from one work on `system_highpri_wq`, polled every 100 ms: the controller does not raise an interrupt for every frame, so TV remote key presses waited 1–2 s and bursts filled the receive buffer |
+| `159-media-meson-vdec-meson6-no-isr-on-gated-blocks.patch` | no `vdec`/`esparser` interrupt handling once the DOS and parser clocks are gated; on Meson6 such an access hangs the bus and the hardware watchdog resets the box (silent resets during live TV) |
+| `160-usb-dwc2-meson6-port-suspend-keeps-clocks.patch` | dwc2 host port suspend on Meson6 without stopping the clocks: the internal GL850G hub and the devices behind it no longer get reset on every runtime resume |
+| `161-drm-probe-helper-cmdline-mode-match-interlace.patch` | `video=` picks a mode with the same interlace flag (e.g. `1920x1080@50` gives 1080p50, not 1080i50 when the EDID lists 1080i50 first) |
+| `162-arm-sample-pc-of-hard-locked-cpu-via-dbgpcsr.patch` | debugging aid: the hard lockup detector samples the PC of the stuck CPU through `DBGPCSR`, since without an NMI the backtrace IPI never reaches it |
+| `163-media-rc-xmp-fix-microseconds-divider-and-margins.patch` | XMP IR decoder: divider compensation in microseconds (every frame was rejected), no underflow on short nibbles, wider half-frame margin |
+| `164-media-meson-vdec-drop-timestamps-the-offset-matching-walks-past.patch` | `meson-vdec` drops the timestamp records the offset matching walks past; with field-coded H.264 they piled up and the list walk under the spinlock grew all day |
+| `165-drm-meson-transwitch-hdmi-hpd-hotplug.patch` | HDMI hot-plug: HPD polled every 500 ms, EDID and CEC physical address refreshed when the cable moves to another TV or port |
+| `166-drm-bridge-connector-atomic-check-for-hdmi-bridges.patch` | backport of upstream 8ec116ff21a9 (6.14): `drm_bridge_connector` runs `drm_atomic_helper_connector_hdmi_check()` for HDMI bridges; without it no AVI/SPD/audio InfoFrame was sent and some TVs showed "no signal" ([openwrt-wetek-packages#1](https://github.com/kofec/openwrt-wetek-packages/issues/1)) |
+| `167-drm-connector-hdmi-skip-atomic-check-on-disable.patch` | backport of upstream 0d337b40ca1e: skip that check when the pipeline is being disabled (NULL dereference otherwise) |
 
 Target `target/linux/meson`:
 

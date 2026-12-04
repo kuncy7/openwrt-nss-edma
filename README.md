@@ -12,6 +12,17 @@ The aim is to give the box a second life as a small home server
 output, CEC, HDMI audio and the Mali GPU work as well. It is not an official OpenWrt target and has not been sent
 upstream.
 
+## Screenshots
+
+HDMI launcher, its system charts, Kodi system info, Kodi playback, Enigma2 and LuCI (from the [OpenWrt forum thread](https://forum.openwrt.org/t/openwrt-25-12-for-wetek-play-1-amlogic-meson6-aml8726-mx-linux-6-12-docker-mali-400-lima-zero-copy-vd1-h-264-kodi-21-3-openpli-enigma2/255892); click for full size). Ready-made images are on the [releases page](https://github.com/kofec/openwrt/releases?q=wetek-play).
+
+<a href="https://forum.openwrt.org/uploads/default/original/3X/e/b/eb6cbbc2b8b303768defe6be54893170411f964a.png"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/e/b/eb6cbbc2b8b303768defe6be54893170411f964a_2_690x388.png" alt="HDMI launcher" width="400"></a>
+<a href="https://forum.openwrt.org/uploads/default/original/3X/e/4/e42387c24c112d416592072ac9df5a098bf43665.png"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/e/4/e42387c24c112d416592072ac9df5a098bf43665_2_690x388.png" alt="launcher system charts" width="400"></a>
+<a href="https://forum.openwrt.org/uploads/default/original/3X/d/3/d36d6f4c31daa6b6fe38f05391d78684271c3337.jpeg"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/d/3/d36d6f4c31daa6b6fe38f05391d78684271c3337_2_690x388.jpeg" alt="Kodi system info" width="400"></a>
+<a href="https://forum.openwrt.org/uploads/default/original/3X/9/1/91af36b5949020b12903c41ea68e4d978b407278.jpeg"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/9/1/91af36b5949020b12903c41ea68e4d978b407278_2_690x388.jpeg" alt="Kodi playback" width="400"></a>
+<a href="https://forum.openwrt.org/uploads/default/original/3X/e/a/ea873383335e342ba9a14e0263e2f3bfe074d7cb.png"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/e/a/ea873383335e342ba9a14e0263e2f3bfe074d7cb_2_690x388.png" alt="Enigma2" width="400"></a>
+<a href="https://forum.openwrt.org/uploads/default/original/3X/9/7/970020a65ffced093b6a4acba4bdc8f7b6411293.jpeg"><img src="https://forum.openwrt.org/uploads/default/optimized/3X/9/7/970020a65ffced093b6a4acba4bdc8f7b6411293_2_501x500.jpeg" alt="LuCI status" width="400"></a>
+
 ## Hardware
 
 - SoC Amlogic AML8726-MX (Meson6): 2x Cortex-A9, up to 1.5 GHz

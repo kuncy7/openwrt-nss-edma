@@ -1,0 +1,31 @@
+From: Michal <kofec@poczta.fm>
+Subject: [PATCH] drm/display: bridge_connector: attach the Broadcast RGB property for HDMI bridges
+
+drm_atomic_helper_connector_hdmi_check() already honours
+conn_state->hdmi.broadcast_rgb, but connectors created by
+drm_bridge_connector for DRM_BRIDGE_OP_HDMI bridges never get the
+"Broadcast RGB" property, so userspace cannot leave the default
+(Automatic: limited range for CEA modes such as 1080p50).
+
+Some TVs ignore the quantization range bits of the AVI InfoFrame and
+expect full range, so blacks look grey (reported on a MyGica ATV520E with
+a Samsung TV, kofec/openwrt-wetek-packages#1). Attach the property so it
+can be set to "Full".
+
+Signed-off-by: Michal <kofec@poczta.fm>
+---
+--- a/drivers/gpu/drm/display/drm_bridge_connector.c
++++ b/drivers/gpu/drm/display/drm_bridge_connector.c
+@@ -486,6 +486,12 @@
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 
++	if (bridge_connector->bridge_hdmi) {
++		ret = drm_connector_attach_broadcast_rgb_property(connector);
++		if (ret)
++			return ERR_PTR(ret);
++	}
++
+ 	drm_connector_helper_add(connector, &drm_bridge_connector_helper_funcs);
+ 
+ 	if (bridge_connector->bridge_hpd)

@@ -1,0 +1,117 @@
+From: Michal <kofec@poczta.fm>
+Subject: [PATCH] clk: meson: meson6: gate the clocks of unused blocks
+
+The boot loader leaves every bit of HHI_GCLK_MPEG0/1/2 and HHI_GCLK_OTHER
+on. The vendor kernel turns the gates of blocks without a user off
+(mod_gate.c), and the stock Android 4.2 of the MyGica ATV520E has 21 of
+them off at 1080p (register dump in kofec/openwrt-wetek-packages#1):
+MIPI, SDHC, STREAM, BT656_IN, the TV and LCD encoders, BLK_MOV, GE2D,
+MISC_DVIN, VIU2 and the random number generator, plus DOS while no
+video is decoded.
+
+Describe the gates no driver here uses, without CLK_IGNORE_UNUSED, so
+clk_disable_unused() turns them off at boot. RNG0 loses the flag too: no
+driver uses it. The LCD encoder gates stay on because meson_venc_init()
+writes ENCL_VIDEO_EN, DOS and the parser are already handled by the
+video decoder driver. Booting with clk_ignore_unused keeps all of them on.
+
+Signed-off-by: Michal <kofec@poczta.fm>
+---
+--- a/drivers/clk/meson/meson6.c
++++ b/drivers/clk/meson/meson6.c
+@@ -593,7 +593,6 @@
+ 
+ static MESON6_GATE(meson6_i2c, HHI_GCLK_MPEG0, 9);
+ static MESON6_GATE(meson6_sar_adc, HHI_GCLK_MPEG0, 10);
+-static MESON6_GATE(meson6_rng0, HHI_GCLK_MPEG0, 12);
+ static MESON6_GATE(meson6_uart0, HHI_GCLK_MPEG0, 13);
+ static MESON6_GATE(meson6_sdio, HHI_GCLK_MPEG0, 17);
+ static MESON6_GATE(meson6_eth, HHI_GCLK_MPEG1, 3);
+@@ -607,6 +606,46 @@
+ static MESON6_GATE(meson6_uart2, HHI_GCLK_MPEG2, 15);
+ 
+ /*
++ * Gates of blocks no driver here uses. The boot loader leaves every GCLK bit
++ * on; the vendor kernel (mod_gate.c) turns these off until a driver needs
++ * them, and the stock Android of the MyGica ATV520E has them all off at
++ * 1080p (kofec/openwrt-wetek-packages#1). Without CLK_IGNORE_UNUSED
++ * clk_disable_unused() gates them at boot; clk_ignore_unused keeps them on.
++ * The LCD encoder gates (VENC_L_TOP, VENCL_INT, VCLK2_ENCL) stay on:
++ * meson_venc_init() writes ENCL_VIDEO_EN.
++ */
++#define MESON6_GATE_UNUSED(_name, _reg, _bit)				\
++struct clk_regmap _name = {						\
++	.data = &(struct clk_regmap_gate_data){				\
++		.offset = (_reg),					\
++		.bit_idx = (_bit),					\
++	},								\
++	.hw.init = &(struct clk_init_data) {				\
++		.name = #_name,						\
++		.ops = &clk_regmap_gate_ops,				\
++		.parent_hws = (const struct clk_hw *[]) {		\
++			&meson6_clk81.hw				\
++		},							\
++		.num_parents = 1,					\
++	},								\
++}
++
++static MESON6_GATE_UNUSED(meson6_rng0, HHI_GCLK_MPEG0, 12);
++static MESON6_GATE_UNUSED(meson6_mipi_apb, HHI_GCLK_MPEG0, 2);
++static MESON6_GATE_UNUSED(meson6_mipi_sys, HHI_GCLK_MPEG0, 3);
++static MESON6_GATE_UNUSED(meson6_sdhc, HHI_GCLK_MPEG0, 14);
++static MESON6_GATE_UNUSED(meson6_stream, HHI_GCLK_MPEG0, 15);
++static MESON6_GATE_UNUSED(meson6_bt656_in, HHI_GCLK_MPEG0, 22);
++static MESON6_GATE_UNUSED(meson6_venc_t_top, HHI_GCLK_MPEG0, 26);
++static MESON6_GATE_UNUSED(meson6_blk_mov, HHI_GCLK_MPEG1, 14);
++static MESON6_GATE_UNUSED(meson6_ge2d, HHI_GCLK_MPEG1, 20);
++static MESON6_GATE_UNUSED(meson6_mipi_phy, HHI_GCLK_MPEG1, 27);
++static MESON6_GATE_UNUSED(meson6_misc_dvin, HHI_GCLK_MPEG2, 12);
++static MESON6_GATE_UNUSED(meson6_viu2, HHI_GCLK_MPEG2, 17);
++static MESON6_GATE_UNUSED(meson6_venct_int, HHI_GCLK_MPEG2, 19);
++static MESON6_GATE_UNUSED(meson6_vclk2_enct, HHI_GCLK_OTHER, 22);
++
++/*
+  * CLK_OUT3 on GPIOX_12. The vendor kernel selects the source with bit 22,
+  * sets the divider (bits 18:13) to 0 and enables the output with bit 21 to
+  * get the 32kHz low power clock of the Wi-Fi module. The source is not
+@@ -1966,7 +2005,19 @@
+ 	&meson6_mpll0_div.hw,
+ 	&meson6_mpll1_div.hw,
+ 	&meson6_mpll2_div.hw,
+-
++	&meson6_mipi_apb.hw,
++	&meson6_mipi_sys.hw,
++	&meson6_sdhc.hw,
++	&meson6_stream.hw,
++	&meson6_bt656_in.hw,
++	&meson6_venc_t_top.hw,
++	&meson6_blk_mov.hw,
++	&meson6_ge2d.hw,
++	&meson6_mipi_phy.hw,
++	&meson6_misc_dvin.hw,
++	&meson6_viu2.hw,
++	&meson6_venct_int.hw,
++	&meson6_vclk2_enct.hw,
+ };
+ 
+ static struct clk_hw *meson6_hw_clks[] = {
+@@ -2163,6 +2214,19 @@
+ 	&meson6_vdec_1_sel,
+ 	&meson6_vdec_1_div,
+ 	&meson6_vdec_1,
++	&meson6_mipi_apb,
++	&meson6_mipi_sys,
++	&meson6_sdhc,
++	&meson6_stream,
++	&meson6_bt656_in,
++	&meson6_venc_t_top,
++	&meson6_blk_mov,
++	&meson6_ge2d,
++	&meson6_mipi_phy,
++	&meson6_misc_dvin,
++	&meson6_viu2,
++	&meson6_venct_int,
++	&meson6_vclk2_enct,
+ };
+ 
+ static struct meson_clk_hw_data meson6_clk_hw_data = {

@@ -130,6 +130,8 @@ Meson6 device tree is removed upstream from 6.13 on):
 | `165-drm-meson-transwitch-hdmi-hpd-hotplug.patch` | HDMI hot-plug: HPD polled every 500 ms, EDID and CEC physical address refreshed when the cable moves to another TV or port |
 | `166-drm-bridge-connector-atomic-check-for-hdmi-bridges.patch` | backport of upstream 8ec116ff21a9 (6.14): `drm_bridge_connector` runs `drm_atomic_helper_connector_hdmi_check()` for HDMI bridges; without it no AVI/SPD/audio InfoFrame was sent and some TVs showed "no signal" ([openwrt-wetek-packages#1](https://github.com/kofec/openwrt-wetek-packages/issues/1)) |
 | `167-drm-connector-hdmi-skip-atomic-check-on-disable.patch` | backport of upstream 0d337b40ca1e: skip that check when the pipeline is being disabled (NULL dereference otherwise) |
+| `168-drm-bridge-connector-attach-broadcast-rgb-property.patch` | "Broadcast RGB" connector property for HDMI bridges, so full range can be chosen (`hdmi-ui.main.broadcast_rgb` in `hdmi-launcher`) for TVs that ignore the AVI quantization bits |
+| `169-clk-meson-meson6-set-the-system-PLL-output-divider-to-1.patch` | system PLL output divider forced to /1 on the first rate change; boot loaders that leave it at /2 (MyGica ATV520E) capped the CPU at 756 MHz |
 
 Target `target/linux/meson`:
 

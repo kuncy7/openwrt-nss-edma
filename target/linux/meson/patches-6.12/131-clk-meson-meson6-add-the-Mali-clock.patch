@@ -24,7 +24,7 @@ are reused (CLKID_MALI_0_SEL, CLKID_MALI_0_DIV, CLKID_MALI_0, CLKID_MALI).
  #define MESON6_CLKID_CLK_OUT3		250
 @@ -1720,6 +1721,67 @@ static MESON6_GATE(meson6_i2s_out, HHI_G
  static MESON6_GATE(meson6_mixer_iface, HHI_GCLK_MPEG1, 12);
- static MESON6_GATE(meson6_aoclk_gate, HHI_GCLK_OTHER, 1);
+ static MESON6_GATE(meson6_aoclk_gate, HHI_GCLK_OTHER, 14);
  
 +/*
 + * Mali-400 MP2 clock (vendor: _clk_set_rate_gpu() in mach-meson6/clock.c):

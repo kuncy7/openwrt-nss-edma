@@ -7,9 +7,12 @@ MPLL0/1/2 (HHI_MPLL_CNTL7..9, same layout as on Meson8b) and the audio
 master clock (HHI_AUD_CLK_CNTL) like on Meson8b: the mux picks one of
 the fixed-rate MPLLs (at 12.288MHz straight from an MPLL the I2S output
 did not run). Meson6 has no separate S/PDIF master clock, S/PDIF uses
-AMCLK. AIU gates (IEC958 and AOCLK at other bits than on Meson8b).
-The S/PDIF gates (IEC958, ICE958_AMCLK) stay enabled and the audio
-clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
+AMCLK. The AIU gates in HHI_GCLK_OTHER (0x150, vendor 0x1054) use the
+vendor bits: AIU_AOCLK 14, AIU_AMCLK 15, AIU_ICE958_AMCLK 16, the same as
+on Meson8b. The S/PDIF gates (IEC958, ICE958_AMCLK) stay enabled and the
+audio clocks are CLK_IGNORE_UNUSED, as in the vendor kernel. An earlier
+version used 0x154 (HHI_GCLK_AO) with bits 1..3, which gate the AHB SRAM,
+the AHB bus and the AO registers: gating "audio" clocks then hung the box.
 ---
  drivers/clk/meson/Kconfig  |   1 +
  drivers/clk/meson/meson6.c | 283 +++++++++++++++++++++++++++++++++++++
@@ -39,7 +42,7 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
  #define HHI_GCLK_MPEG0			0x140
  #define HHI_GCLK_MPEG1			0x144
  #define HHI_GCLK_MPEG2			0x148
-+#define HHI_GCLK_OTHER			0x154
++#define HHI_GCLK_OTHER			0x150
 +#define HHI_AUD_CLK_CNTL		0x178
 +#define HHI_MPLL_CNTL7			0x298
 +#define HHI_MPLL_CNTL8			0x29c
@@ -61,8 +64,8 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
 + * Meson6 (unlike Meson6TV and Meson8) has no separate S/PDIF master clock,
 + * S/PDIF uses AMCLK as well.
 + *
-+ * Gating the unused audio clocks at boot (clk_disable_unused) hangs the
-+ * WeTek Play, the vendor kernel never gates them: CLK_IGNORE_UNUSED.
++ * The vendor kernel never gates the audio clocks: CLK_IGNORE_UNUSED. Gates
++ * in HHI_GCLK_OTHER (0x150; 0x154 is HHI_GCLK_AO, the AHB and AO gates).
 + */
 +static DEFINE_SPINLOCK(meson6_mpll_lock);
 +
@@ -265,7 +268,7 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
 +static struct clk_regmap meson6_iec958_gate = {
 +	.data = &(struct clk_regmap_gate_data){
 +		.offset = HHI_GCLK_OTHER,
-+		.bit_idx = 3,
++		.bit_idx = 16,
 +	},
 +	.hw.init = &(struct clk_init_data){
 +		.name = "iec958_gate",
@@ -282,7 +285,7 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
 +static MESON6_GATE(meson6_iec958, HHI_GCLK_MPEG1, 7);
 +static MESON6_GATE(meson6_i2s_out, HHI_GCLK_MPEG1, 8);
 +static MESON6_GATE(meson6_mixer_iface, HHI_GCLK_MPEG1, 12);
-+static MESON6_GATE(meson6_aoclk_gate, HHI_GCLK_OTHER, 1);
++static MESON6_GATE(meson6_aoclk_gate, HHI_GCLK_OTHER, 14);
 +
  /* clocks which are not exposed through the DT binding, parents first */
  static struct clk_hw *meson6_internal_hws[] = {
@@ -346,7 +349,7 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
  	/* source and divider of CLK_OUT3 as set up by the vendor kernel */
 +	/* AMCLK from MPLL2 (vendor: audio_set_clk()), AIU_AMCLK gate on */
 +	regmap_update_bits(map, HHI_AUD_CLK_CNTL, GENMASK(11, 9), 3 << 9);
-+	regmap_update_bits(map, HHI_GCLK_OTHER, BIT(2), BIT(2));
++	regmap_update_bits(map, HHI_GCLK_OTHER, BIT(15), BIT(15));
 +
  	regmap_update_bits(map, HHI_GEN_CLK_CNTL2, BIT(22) | GENMASK(18, 13),
  			   BIT(22));
@@ -356,9 +359,9 @@ clocks are CLK_IGNORE_UNUSED: gating them hangs the WeTek Play.
  	clk_prepare_enable(meson6_gclk_vencp_int.hw.clk);
  
 +	/*
-+	 * Gating the S/PDIF clocks (IEC958, ICE958_AMCLK) hangs the WeTek Play
-+	 * (at boot as unused clocks and when an S/PDIF stream is stopped); the
-+	 * vendor kernel never gates them.
++	 * Keep the S/PDIF clocks (IEC958, ICE958_AMCLK) on, the vendor kernel
++	 * never gates them. (Gating them hung the box while ICE958_AMCLK was
++	 * bit 3 of 0x154, i.e. the AO register gate in HHI_GCLK_AO.)
 +	 */
 +	clk_prepare_enable(meson6_iec958.hw.clk);
 +	clk_prepare_enable(meson6_iec958_gate.hw.clk);

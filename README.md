@@ -49,7 +49,9 @@ Working on the hardware:
 - USB host on both ports, VBUS switched by GPIO
 - both CPU cores, CPU frequency and core voltage scaling, SoC temperature
   with CPU cooling
-- front LEDs (Wi-Fi, Ethernet) and the two-colour power LED
+- front LEDs (Wi-Fi, Ethernet): off without link, slow blink with link but
+  no address, on with an address, no traffic blinking
+  (`hotplug.d/iface/50-meson-leds`); the two-colour power LED
 - IR receiver (`rc-core`, common protocols built in)
 - efuse readable through nvmem
 - sysupgrade (whole card or partition by partition, configuration kept)

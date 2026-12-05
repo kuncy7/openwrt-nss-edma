@@ -1,0 +1,73 @@
+# WeTek Play network LEDs (blue:lan, blue:wlan), no traffic blinking:
+#   no link                  -> off
+#   link, no global address  -> slow blink (waiting for DHCP / association)
+#   link and global address  -> on (netdev "link", so it goes off at once
+#                               when the cable is pulled)
+# The kernel netdev trigger knows nothing about addresses, so the state is
+# recomputed here on every netifd event (iflink, ifup, ifupdate, ifdown).
+# Both LEDs are evaluated each time: the event's interface does not matter.
+
+case "$ACTION" in
+iflink|ifup|ifupdate|ifdown|ifup-failed) ;;
+*) exit 0 ;;
+esac
+
+[ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = "wetek,play" ] || exit 0
+
+led_trigger() {
+	sed -n 's/.*\[\([^]]*\)\].*/\1/p' "$1/trigger"
+}
+
+led_off() {
+	echo none > "$1/trigger"
+	echo 0 > "$1/brightness"
+}
+
+led_blink() {
+	[ "$(led_trigger "$1")" = timer ] && return
+	echo timer > "$1/trigger"
+	echo 500 > "$1/delay_on"
+	echo 500 > "$1/delay_off"
+}
+
+led_link() {
+	[ "$(led_trigger "$1")" = netdev ] || echo netdev > "$1/trigger"
+	echo "$2" > "$1/device_name"
+	echo 1 > "$1/link"
+	echo 0 > "$1/tx"
+	echo 0 > "$1/rx"
+}
+
+# $1 = LED, $2 = physical netdev (carrier); the address sits on its bridge
+# (br-lan) when it has one
+led_update() {
+	local led=/sys/class/leds/$1 dev=$2 l3=$2
+
+	[ -d "$led" ] || return
+	if [ -z "$dev" ] || [ ! -d "/sys/class/net/$dev" ]; then
+		led_off "$led"
+		return
+	fi
+	[ -e "/sys/class/net/$dev/master" ] &&
+		l3=$(basename "$(readlink "/sys/class/net/$dev/master")")
+
+	if [ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" != 1 ]; then
+		led_off "$led"
+	elif ip addr show dev "$l3" 2>/dev/null | grep -q 'inet6\? .* scope global'; then
+		led_link "$led" "$dev"
+	else
+		led_blink "$led"
+	fi
+}
+
+# brcmfmac: the netdev name depends on the Wi-Fi mode (wlan0, phy0-sta0...)
+wifi_dev() {
+	local d
+	for d in /sys/class/net/*/phy80211; do
+		[ -e "$d" ] && { basename "${d%/phy80211}"; return; }
+	done
+}
+
+led_update blue:lan eth0
+led_update blue:wlan "$(wifi_dev)"
+exit 0

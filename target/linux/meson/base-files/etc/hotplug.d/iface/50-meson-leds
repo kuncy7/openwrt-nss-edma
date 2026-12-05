@@ -6,9 +6,15 @@
 # The kernel netdev trigger knows nothing about addresses, so the state is
 # recomputed here on every netifd event (iflink, ifup, ifupdate, ifdown).
 # Both LEDs are evaluated each time: the event's interface does not matter.
+# hotplug.d/net/50-meson-leds sources this file on kernel add/remove/move:
+# after "ifdown wwan" the radio is reloaded, brcmfmac renames phy0-sta0 to
+# phy0-ap0 and back (or deletes it) and the link goes down with no further
+# iface event.
 
+gone=
 case "$ACTION" in
-iflink|ifup|ifupdate|ifdown|ifup-failed) ;;
+iflink|ifup|ifupdate|ifdown|ifup-failed|add|move) ;;
+remove) gone=$INTERFACE ;;	# its sysfs entry may still be there
 *) exit 0 ;;
 esac
 
@@ -44,7 +50,7 @@ led_update() {
 	local led=/sys/class/leds/$1 dev=$2 l3=$2
 
 	[ -d "$led" ] || return
-	if [ -z "$dev" ] || [ ! -d "/sys/class/net/$dev" ]; then
+	if [ -z "$dev" ] || [ "$dev" = "$gone" ] || [ ! -d "/sys/class/net/$dev" ]; then
 		led_off "$led"
 		return
 	fi
@@ -60,12 +66,19 @@ led_update() {
 	fi
 }
 
-# brcmfmac: the netdev name depends on the Wi-Fi mode (wlan0, phy0-sta0...)
+# brcmfmac: the netdev name depends on the Wi-Fi mode (wlan0, phy0-sta0...).
+# Prefer one outside a bridge (the client link); an AP in br-lan is the
+# fallback.
 wifi_dev() {
-	local d
+	local d n first=
 	for d in /sys/class/net/*/phy80211; do
-		[ -e "$d" ] && { basename "${d%/phy80211}"; return; }
+		[ -e "$d" ] || continue
+		n=$(basename "${d%/phy80211}")
+		[ "$n" = "$gone" ] && continue
+		[ -e "/sys/class/net/$n/master" ] || { echo "$n"; return; }
+		[ -n "$first" ] || first=$n
 	done
+	echo "$first"
 }
 
 led_update blue:lan eth0

@@ -1,0 +1,3 @@
+# network LEDs: a netdev appearing, going away or renamed (see hotplug.d/iface)
+case "$ACTION" in add|remove|move) ;; *) exit 0 ;; esac
+. /etc/hotplug.d/iface/50-meson-leds

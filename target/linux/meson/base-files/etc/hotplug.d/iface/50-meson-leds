@@ -1,5 +1,5 @@
 # WeTek Play network LEDs (blue:lan, blue:wlan), no traffic blinking:
-#   no link                  -> off
+#   no link                  -> off (netdev "link", so it lights at once)
 #   link, no global address  -> slow blink (waiting for DHCP / association)
 #   link and global address  -> on (netdev "link", so it goes off at once
 #                               when the cable is pulled)
@@ -57,8 +57,12 @@ led_update() {
 	[ -e "/sys/class/net/$dev/master" ] &&
 		l3=$(basename "$(readlink "/sys/class/net/$dev/master")")
 
+	# no carrier: netdev "link" is dark now and lights up from the kernel the
+	# moment the link comes up, without waiting for the hotplug queue (where
+	# 20-firewall reloads first); iflink then turns it into a blink if there
+	# is no address yet
 	if [ "$(cat "/sys/class/net/$dev/carrier" 2>/dev/null)" != 1 ]; then
-		led_off "$led"
+		led_link "$led" "$dev"
 	elif ip addr show dev "$l3" 2>/dev/null | grep -q 'inet6\? .* scope global'; then
 		led_link "$led" "$dev"
 	else

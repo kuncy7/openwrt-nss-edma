@@ -29,6 +29,9 @@
 #define RTETH_838X_QM_PKT2CPU_INTPRI_CNT	3
 #define RTETH_838X_RMA_CTRL_0			(0x4300)
 #define RTETH_838X_RMA_CTRL_0_SLOW_TRAP		(2 << 2)
+/* two bits per address class: 0 forward, 1 drop, 2 trap, 3 flood */
+#define RTETH_838X_RMA_CTRL_0_LINK_LOCAL_TRAP	0x000200aa	/* OAM, 02, 03, 0E, 0X */
+#define RTETH_838X_RMA_CTRL_0_GROUP_FLOOD	0x003cff00	/* 10, 20, 21, 22, 1X, 2X */
 #define RTETH_838X_RMA_CTRL_1			(0x4304)
 #define RTETH_838X_RX_CHK_CRC_EN		BIT(3)
 #define RTETH_838X_TAG1_PROTO_MASK		GENMASK(15, 8)
@@ -133,8 +136,6 @@
 #define RTETH_930X_DMA_IF_TX_CUR_DESC_ADDR_CTRL	(0xE008)
 
 /* L2 features */
-#define RTETH_838X_TBL_ACCESS_CTRL_0		(0x6914)
-#define RTETH_838X_TBL_ACCESS_DATA_0(idx)	(0x6918 + ((idx) << 2))
 
 #define RTETH_838X_EEE_TX_TIMER_GIGA_CTRL	(0xaa04)
 #define RTETH_838X_EEE_TX_TIMER_GELITE_CTRL	(0xaa08)

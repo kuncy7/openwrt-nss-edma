@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0 OR MIT
+/*
+ * MyGica ATV520E (AML8726-MX / Meson6, 1 GB RAM, AP6210 Wi-Fi).
+ *
+ * The board is close to the WeTek Play, so this file only overrides what
+ * differs. Tested on hardware with OpenWrt 25.12 (Linux 6.12.118): HDMI,
+ * HDMI audio, H.264 hardware decoding, Wi-Fi, USB, SD card, cpufreq.
+ *
+ * The vendor U-Boot loads "kernel-atv.img" (uImage with appended DTB) from
+ * the first FAT partition of the SD card, not "kernel.img".
+ */
+
+#include "meson6-wetek-play.dts"
+
+/ {
+	model = "MyGica ATV520E";
+	compatible = "mygica,atv520e", "amlogic,meson6";
+
+	leds {
+		/* GPIOC_8 and GPIOC_14 drive no LEDs on this board. */
+		/delete-node/ led-wlan;
+		/delete-node/ led-lan;
+	};
+};
+
+/*
+ * VCCK table of the stock kernel (3.0.50): up to 600 MHz 1.01 V, up to
+ * 1000 MHz 1.11 V, up to 1200 MHz 1.21 V, 1320 MHz 1.30 V, 1500 MHz 1.38 V.
+ * Stock Android limits the regulator to 1.21 V and so to 1200 MHz. With the
+ * heatsink of the box, 1512 MHz at full load on both cores settles just
+ * below the 80 °C passive trip.
+ */
+&cpu_opp_table {
+	opp-792000000 {
+		opp-microvolt = <1110000>;
+	};
+
+	opp-984000000 {
+		opp-microvolt = <1210000>;
+	};
+
+	opp-1200000000 {
+		opp-microvolt = <1210000>;
+	};
+
+	opp-1320000000 {
+		opp-microvolt = <1300000>;
+	};
+
+	opp-1416000000 {
+		opp-microvolt = <1380000>;
+		/delete-property/ turbo-mode;
+	};
+
+	opp-1512000000 {
+		opp-microvolt = <1380000>;
+		/delete-property/ turbo-mode;
+	};
+};
+
+/*
+ * PWM_C with a period of 38 crystal ticks (1584 ns). The second cell of a
+ * table entry is the duty cycle in percent; the stock kernel writes
+ * high/low tick counts 24/14, 17/21, 10/27, 5/33, 1/37 and 0/38.
+ */
+&vcck {
+	pwms = <&pwm_cd 0 1584 0>;
+	regulator-max-microvolt = <1380000>;
+	regulator-init-microvolt = <1210000>;
+	voltage-table = <1010000 64>,
+			<1110000 45>,
+			<1210000 27>,
+			<1300000 14>,
+			<1350000 3>,
+			<1380000 0>;
+};
+
+/*
+ * GPIOC_6 is WL_REG_ON of the AP6210 module; without it the SDIO card is
+ * not detected. (On the WeTek Play the module is always powered.)
+ */
+&vcc_wifi {
+	gpio = <&gpio_c 6 GPIO_ACTIVE_HIGH>;
+	enable-active-high;
+};
+
+/* The Bluetooth half of the AP6210 is not wired like on the WeTek Play. */
+&uart_A {
+	bluetooth {
+		status = "disabled";
+	};
+};

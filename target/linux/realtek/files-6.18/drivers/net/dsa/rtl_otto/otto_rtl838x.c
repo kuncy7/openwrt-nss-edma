@@ -106,7 +106,7 @@ static void rtl838x_set_receive_management_action(struct otto_dsa_priv *priv,
 	}
 }
 
-const struct rtldsa_config rtldsa_838x_cfg = {
+const struct otto_dsa_cfg otto_dsa_838x_cfg = {
 	.switch_ops = &rtldsa_83xx_switch_ops,
 	.phylink_mac_ops = &otto_mac_83xx_phylink_ops,
 	.stp_init = otto_stp_838x_init,
@@ -114,7 +114,6 @@ const struct rtldsa_config rtldsa_838x_cfg = {
 	.n_mst = 64,
 	.num_lag_ids = 8,
 	.cpu_port = RTL838X_CPU_PORT,
-	.fib_entries = 8192,
 	.l2_uc_tbl = RTL8380_TBL_L2_UC,
 	.l2_cam_tbl = RTL8380_TBL_L2_CAM_UC,
 	.stat_port_rst = RTL838X_STAT_PORT_RST,

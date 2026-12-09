@@ -290,16 +290,15 @@ Signed-off-by: Yuvasree Sivasankaran <quic_ysivasan@quicinc.com>
  		return false;
  
  	if (sdata->vif.type == NL80211_IFTYPE_AP_VLAN)
-@@ -4618,8 +4625,10 @@ void __ieee80211_subif_start_xmit(struct
+@@ -4618,8 +4625,9 @@ void __ieee80211_subif_start_xmit(struct
  		}
  	}
  
--	skb_set_queue_mapping(skb, ieee80211_select_queue(sdata, sta, skb,
--							   &ctrl_flags));
+-	skb_set_queue_mapping(skb,
+-			      ieee80211_select_queue(sdata, sta, skb, NULL));
 +	if (unlikely(!ieee80211_hw_check(&local->hw, HAS_TX_QUEUE)))
 +		skb_set_queue_mapping(skb,
-+				      ieee80211_select_queue(sdata, sta, skb,
-+							     &ctrl_flags));
++				      ieee80211_select_queue(sdata, sta, skb, NULL));
  	ieee80211_aggr_check(sdata, sta, skb);
  
  	if (sta) {

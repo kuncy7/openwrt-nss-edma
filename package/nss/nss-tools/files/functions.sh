@@ -301,3 +301,71 @@ nss_dsa_fw_mask() {
 	fi
 	NSS_FW_MASK="$(printf '0x%x' "$mask")"
 }
+
+# Ports ECM leaves on the Linux path, from uci:
+#   nss.general.udp_denied_ports / nss.general.tcp_denied_ports
+# (a list or one option with the ports separated by spaces; uci quotes a
+# list item that has a space in it, hence the tr). A connection
+# whose source or destination port is listed is not accelerated, IPv4 and
+# IPv6 alike. ECM keeps these lists in memory only, so this makes them match
+# uci every time ECM comes up, and on '/etc/init.d/nss reload'.
+#
+# One port per write, as ECM's parser gives up on an empty token. And with
+# echo, not printf: the command has to arrive in one write(), which busybox
+# echo guarantees and its printf does not - run from procd at boot, printf
+# handed ECM the text piece by piece and every piece was refused ("cmd
+# should be add or del"), while the same line worked from a shell. Its read
+# handler prints into a 512-byte buffer without checking the total, which is
+# why the lists are capped well below what would fill it.
+#
+# Prints what it did. Returns 0 when a list changed - the caller then has to
+# drop the existing acceleration rules, because ECM consults the lists only
+# for connections that are still on the Linux path.
+NSS_ECM_DENIED_MAX=32
+nss_ecm_denied_ports() {
+	local proto f want have p n changed=1
+
+	for proto in udp tcp; do
+		f="/proc/sys/net/ecm/${proto}_denied_ports"
+		[ -w "$f" ] || continue
+
+		want=''
+		n=0
+		for p in $(uci -q get "nss.general.${proto}_denied_ports" | tr -d "'"); do
+			case "$p" in
+				''|*[!0-9]*)
+					echo "WARN: ${proto}_denied_ports: '$p' is not a port number, skipped"
+					continue ;;
+			esac
+			while [ "${#p}" -gt 1 ] && [ "${p#0}" != "$p" ]; do p="${p#0}"; done
+			if [ "${#p}" -gt 5 ] || [ "$p" -gt 65535 ]; then
+				echo "WARN: ${proto}_denied_ports: $p is not a port number, skipped"
+				continue
+			fi
+			case " $want " in *" $p "*) continue ;; esac
+			if [ "$n" -ge "$NSS_ECM_DENIED_MAX" ]; then
+				echo "WARN: ${proto}_denied_ports: more than $NSS_ECM_DENIED_MAX ports, $p and the rest skipped"
+				break
+			fi
+			want="$want $p"
+			n=$((n + 1))
+		done
+
+		have="$(cat "$f" 2>/dev/null)"
+		for p in $have; do
+			case " $want " in *" $p "*) continue ;; esac
+			echo -n "del $p" > "$f" 2>/dev/null && changed=0
+		done
+		for p in $want; do
+			case " $have " in *" $p "*) continue ;; esac
+			if echo -n "add $p" > "$f" 2>/dev/null; then
+				changed=0
+			else
+				echo "WARN: ${proto}_denied_ports: ECM refused port $p"
+			fi
+		done
+		have="$(cat "$f" 2>/dev/null)"
+		[ -n "${have# }" ] && echo "ECM: no acceleration for $proto ports $(echo $have)"
+	done
+	return $changed
+}

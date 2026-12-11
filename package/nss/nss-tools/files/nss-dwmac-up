@@ -364,6 +364,11 @@ for wan_iface in $pppoe_ifaces; do
 	fi
 done
 
+# Ports the user wants left on the Linux path (nss.general.udp_denied_ports,
+# tcp_denied_ports). Before the flush below, so that connections which made
+# it into the firmware in the seconds since ECM loaded are judged again.
+nss_ecm_denied_ports
+
 # Drop any connections tracked before ECM loaded so they re-classify
 # through the accelerated path.
 echo 1 > /sys/kernel/debug/ecm/ecm_db/defunct_all 2>/dev/null

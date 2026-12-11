@@ -388,6 +388,23 @@ start_service() {
 	procd_close_instance
 }
 
+# What can change on a running plane: the lists of ports ECM does not
+# accelerate. Existing acceleration rules are dropped when a list changed,
+# conntrack is left alone - the connections carry on over the Linux path and
+# ECM looks at them again.
+reload_service() {
+	. /lib/nss/functions.sh
+
+	if [ ! -w /proc/sys/net/ecm/udp_denied_ports ]; then
+		echo "ECM is not loaded; the port lists are applied when it comes up."
+		return 0
+	fi
+	if nss_ecm_denied_ports; then
+		echo 1 > /sys/kernel/debug/ecm/ecm_db/defunct_all 2>/dev/null
+		echo "ECM: port lists changed, acceleration rules dropped"
+	fi
+}
+
 stop_service() {
 	echo "The NSS plane cannot be detached at runtime; reboot to return to the host stack."
 	echo "To keep it off across reboots: uci set nss.general.enabled='0'; uci commit nss"

@@ -1,0 +1,117 @@
+From: Christopher Griffin <christophergriffin05@gmail.com>
+Subject: [PATCH] wifi: ath11k: serialize updates of the AHB CE interrupt enable registers
+
+ath11k_ahb_ce_irq_enable() and ath11k_ahb_ce_irq_disable() set or clear
+a CE's bits in the CE interrupt enable registers with a read-modify-
+write. All CEs share these registers, and the updates run without a
+lock from each CE's interrupt handler (disable) and tasklet (enable).
+
+While all CE interrupts are handled on one CPU, this does no harm: a
+handler that runs in the middle of a tasklet's update only clears a
+bit, and the tasklet's write can at worst enable that CE again early.
+Once the CE interrupts are spread over CPUs, by irqbalance or by hand,
+two CPUs can update a register at the same time and one CE's enable
+bit is lost. That CE never interrupts again.
+
+On an IPQ8074 AP, moving the CE1 interrupt to another CPU under load
+made WMI commands time out 14 seconds later ("failed to request fw
+stats: -110"). The firmware then asserted in hif_ce.c, and after each
+recovery the same happened again; the third recovery ended in a kernel
+oops.
+
+Take a spinlock around the updates.
+
+Tested-on: IPQ8074 hw2.0 AHB WLAN.HK.2.9.0.1-02146-QCAHKSWPL_SILICONZ-1
+
+The change, this message and the test were written with Claude, an AI
+coding assistant.
+
+Signed-off-by: Christopher Griffin <christophergriffin05@gmail.com>
+
+Taken from the linux-wireless posting [PATCH RESEND], Message-ID
+20261210-ath11k-ahb-ce-ie-lock-v1-1-d396306c4fdb@gmail.com; context
+adjusted to this tree, the change is the same. It matters here because
+nss-irq-affinity places ce1-ce3 on CPU1 and leaves ce0 and ce5 on CPU0,
+and on IPQ5018 the IE and IE_3 registers are one and the same register,
+so every CE of the AHB radio updates it.
+
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 9 +++++++++
+ drivers/net/wireless/ath/ath11k/ahb.h | 2 ++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -325,15 +325,18 @@ static void ath11k_ahb_clearbit32(struct
+ 
+ static void ath11k_ahb_ce_irq_enable(struct ath11k_base *ab, u16 ce_id)
+ {
++	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 	const struct ce_attr *ce_attr;
+ 	const struct ce_ie_addr *ce_ie_addr = ab->hw_params.ce_ie_addr;
+ 	u32 ie1_reg_addr, ie2_reg_addr, ie3_reg_addr;
++	unsigned long flags;
+ 
+ 	ie1_reg_addr = ce_ie_addr->ie1_reg_addr;
+ 	ie2_reg_addr = ce_ie_addr->ie2_reg_addr;
+ 	ie3_reg_addr = ce_ie_addr->ie3_reg_addr;
+ 
+ 	ce_attr = &ab->hw_params.host_ce_config[ce_id];
++	spin_lock_irqsave(&ab_ahb->ce_ie_lock, flags);
+ 	if (ce_attr->src_nentries)
+ 		ath11k_ahb_setbit32(ab, ce_id, ie1_reg_addr);
+ 
+@@ -342,19 +345,23 @@ static void ath11k_ahb_ce_irq_enable(str
+ 		ath11k_ahb_setbit32(ab, ce_id + CE_HOST_IE_3_SHIFT,
+ 				    ie3_reg_addr);
+ 	}
++	spin_unlock_irqrestore(&ab_ahb->ce_ie_lock, flags);
+ }
+ 
+ static void ath11k_ahb_ce_irq_disable(struct ath11k_base *ab, u16 ce_id)
+ {
++	struct ath11k_ahb *ab_ahb = ath11k_ahb_priv(ab);
+ 	const struct ce_attr *ce_attr;
+ 	const struct ce_ie_addr *ce_ie_addr = ab->hw_params.ce_ie_addr;
+ 	u32 ie1_reg_addr, ie2_reg_addr, ie3_reg_addr;
++	unsigned long flags;
+ 
+ 	ie1_reg_addr = ce_ie_addr->ie1_reg_addr;
+ 	ie2_reg_addr = ce_ie_addr->ie2_reg_addr;
+ 	ie3_reg_addr = ce_ie_addr->ie3_reg_addr;
+ 
+ 	ce_attr = &ab->hw_params.host_ce_config[ce_id];
++	spin_lock_irqsave(&ab_ahb->ce_ie_lock, flags);
+ 	if (ce_attr->src_nentries)
+ 		ath11k_ahb_clearbit32(ab, ce_id, ie1_reg_addr);
+ 
+@@ -363,6 +370,7 @@ static void ath11k_ahb_ce_irq_disable(st
+ 		ath11k_ahb_clearbit32(ab, ce_id + CE_HOST_IE_3_SHIFT,
+ 				      ie3_reg_addr);
+ 	}
++	spin_unlock_irqrestore(&ab_ahb->ce_ie_lock, flags);
+ }
+ 
+ static void ath11k_ahb_sync_ce_irqs(struct ath11k_base *ab)
+@@ -1975,6 +1983,7 @@ static int ath11k_ahb_probe(struct platf
+ 	}
+ 
+ 	ab->hif.ops = hif_ops;
++	spin_lock_init(&ath11k_ahb_priv(ab)->ce_ie_lock);
+ 	ab->pdev = pdev;
+ 	ab->hw_rev = hw_rev;
+ 	ab->fw_mode = ATH11K_FIRMWARE_MODE_NORMAL;
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.h b/drivers/net/wireless/ath/ath11k/ahb.h
+--- a/drivers/net/wireless/ath/ath11k/ahb.h
++++ b/drivers/net/wireless/ath/ath11k/ahb.h
+@@ -70,6 +70,8 @@ enum ath11k_ahb_userpd_irq {
+ 
+ struct ath11k_ahb {
+ 	struct ath11k_base *ab;
++	/* protects the CE interrupt enable registers, shared by all CEs */
++	spinlock_t ce_ie_lock;
+ 	struct {
+ 		struct device *dev;
+ 		struct iommu_domain *iommu_domain;

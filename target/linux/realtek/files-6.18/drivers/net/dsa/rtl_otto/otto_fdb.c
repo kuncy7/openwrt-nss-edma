@@ -168,11 +168,13 @@ static void otto_fdb_nexthop_release(struct otto_dsa_priv *priv,
 		return;
 
 	/* The switch may have dropped the entry, and the row is not ours then */
-	if (otto_l2_find(priv, h->seed, &e) == nh->l2_id && e.next_hop) {
-		/* The bridge put this address here as well, so the entry
-		 * stays; it just stops being a next hop.
+	if (otto_l2_holds(priv, nh->l2_id, h->seed, &e) && e.next_hop) {
+		/* Unless the bridge holds the entry or the switch learnt it
+		 * on a port, it goes with its last route; otherwise it just
+		 * stops being a next hop.
 		 */
-		if (e.is_static && !h->fdb)
+		if (!h->fdb &&
+		    (e.is_static || e.port == priv->r->port_ignore))
 			e.valid = false;
 		e.next_hop = false;
 		/* A DMAC entry or a route id takes that field on the families
@@ -185,99 +187,6 @@ static void otto_fdb_nexthop_release(struct otto_dsa_priv *priv,
 	}
 
 	otto_fdb_hold_put(priv, h);
-}
-
-/* Add an L2 nexthop entry for the L3 routing system / PIE forwarding in the SoC
- * Use VID and MAC in otto_l2_entry to find the entry the switch holds for the
- * gateway and mark it as a nexthop by setting its nexthop bit
- * Called from the L3 layer
- * Its L2 index is filled into nh->l2_id
- */
-int otto_fdb_nexthop_add(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
-{
-	struct otto_l2_entry e = {};
-	u64 seed = priv->r->l2_hash_seed(nh->mac, nh->rvid);
-	struct otto_l2_hold *h;
-	int idx;
-
-	pr_debug("%s searching for %08llx vid %d, seed: %016llx\n",
-		 __func__, nh->mac, nh->rvid, seed);
-
-	/* The search, the hold and the write are one step: anything else may
-	 * claim the entry we settled on in between.
-	 */
-	guard(mutex)(&priv->reg_mutex);
-
-	idx = otto_l2_find(priv, seed, &e);
-
-	/* With a next hop that has no port, an RTL930x delivers every forwarded
-	 * frame twice, once from the switch and once from the Linux stack, and
-	 * an RTL839x cuts the gateway off from the switch. A row invented here
-	 * would be static, and nothing would replace it: dsa_user_fdb_event()
-	 * drops an address the software bridge learns on an offloaded port
-	 * before the driver sees it. The caller traps the route and lets the
-	 * switch learn the address. So it does for an address in a CAM entry
-	 * the next hops cannot name.
-	 */
-	if (idx < 0 || !otto_l2_nexthop_reaches(priv, idx)) {
-		otto_fdb_nexthop_release(priv, nh);
-		return -ENOENT;
-	}
-
-	h = otto_fdb_nexthop_hold(priv, nh);
-	if (!h || nh->l2_id != idx || h->seed != seed) {
-		otto_fdb_nexthop_release(priv, nh);
-
-		h = otto_fdb_hold_claim(priv, idx, seed);
-		if (IS_ERR(h))
-			return PTR_ERR(h);
-
-		h->routes++;
-		nh->l2_hold = h->gen;
-	}
-
-	nh->l2_id = idx;
-	nh->l2_seed = seed;
-	nh->port = e.port;
-	nh->rvid = e.rvid;
-	nh->dev_id = e.stack_dev;
-	/* If the entry is already a valid next hop entry, don't change it, but
-	 * for the DMAC entry it names: every route through the entry holds that
-	 * one, and the entry may still name one given up while it stayed a next
-	 * hop, or, on RTL839x, the row of the device's old MAC.
-	 */
-	if (e.next_hop) {
-		if (e.nh_route_id == nh->dmac_id)
-			return 0;
-		e.nh_route_id = nh->dmac_id;
-		otto_l2_write(priv, idx, &e);
-		return 0;
-	}
-	e.next_hop = true;
-	e.nh_route_id = nh->dmac_id;		/* DMAC entry or route ID takes place of VID */
-	e.nh_vlan_target = false;
-
-	otto_l2_write(priv, idx, &e);
-
-	return 0;
-}
-
-bool otto_fdb_nexthop_current(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
-{
-	struct otto_l2_entry e = {};
-
-	guard(mutex)(&priv->reg_mutex);
-
-	return otto_fdb_nexthop_hold(priv, nh) &&
-	       otto_l2_find(priv, nh->l2_seed, &e) == nh->l2_id &&
-	       e.next_hop && e.port == nh->port;
-}
-
-void otto_fdb_nexthop_del(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
-{
-	guard(mutex)(&priv->reg_mutex);
-
-	otto_fdb_nexthop_release(priv, nh);
 }
 
 static void otto_fdb_uc_entry_setup(struct otto_l2_entry *e, int port,
@@ -305,6 +214,183 @@ static void otto_fdb_uc_entry_setup(struct otto_l2_entry *e, int port,
 	e->rvid = e->vid = vid;
 	e->is_ip_mc = e->is_ipv6_mc = false;
 	u64_to_ether_addr(mac, e->mac);
+}
+
+static bool otto_fdb_is_user_port(struct otto_dsa_priv *priv, int port)
+{
+	struct dsa_port *dp = dsa_to_port(priv->ds, port);
+
+	return dp && dsa_port_is_user(dp);
+}
+
+static bool otto_fdb_port_alone(struct otto_dsa_priv *priv, int port)
+{
+	return otto_fdb_is_user_port(priv, port) &&
+	       !priv->ports[port].bridged &&
+	       !(priv->lagmembers & BIT_ULL(port));
+}
+
+/* Add an L2 nexthop entry for the L3 routing system / PIE forwarding in the SoC
+ * Use VID and MAC in otto_l2_entry to find the entry the switch holds for the
+ * gateway and mark it as a nexthop by setting its nexthop bit
+ * @port is the port the gateway's device stands for, negative if it has none
+ * Called from the L3 layer
+ * Its L2 index is filled into nh->l2_id
+ */
+int otto_fdb_nexthop_add(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh, int port)
+{
+	struct otto_l2_entry e = {};
+	u64 seed = priv->r->l2_hash_seed(nh->mac, nh->rvid);
+	struct otto_l2_hold *h;
+	bool alone;
+	int idx;
+
+	pr_debug("%s searching for %08llx vid %d, seed: %016llx\n",
+		 __func__, nh->mac, nh->rvid, seed);
+
+	/* The search, the hold and the write are one step: anything else may
+	 * claim the entry we settled on in between.
+	 */
+	guard(mutex)(&priv->reg_mutex);
+
+	/* A host cannot move off a port in no bridge and no LAG */
+	alone = otto_fdb_port_alone(priv, port);
+
+	idx = alone ? otto_l2_find_slot(priv, seed, &e) : otto_l2_find(priv, seed, &e);
+
+	/* With a next hop that has no port, an RTL930x delivers every forwarded
+	 * frame twice, once from the switch and once from the Linux stack, and
+	 * an RTL839x cuts the gateway off from the switch. A row invented for a
+	 * bridge port would be static, and nothing would replace it:
+	 * dsa_user_fdb_event() drops an address the software bridge learns on
+	 * an offloaded port before the driver sees it. The caller traps the
+	 * route and lets the switch learn the address. So it does for an
+	 * address in a CAM entry the next hops cannot name, and with no row
+	 * free.
+	 */
+	if (idx < 0 || !otto_l2_nexthop_reaches(priv, idx)) {
+		otto_fdb_nexthop_release(priv, nh);
+		return -ENOENT;
+	}
+
+	h = otto_fdb_nexthop_hold(priv, nh);
+	if (!h || nh->l2_id != idx || h->seed != seed) {
+		otto_fdb_nexthop_release(priv, nh);
+
+		h = otto_fdb_hold_claim(priv, idx, seed);
+		if (IS_ERR(h))
+			return PTR_ERR(h);
+
+		h->routes++;
+		nh->l2_id = idx;
+		nh->l2_seed = seed;
+		nh->l2_hold = h->gen;
+	}
+
+	/* The entry is one per address and VID, not per port. A standalone
+	 * route must not hijack an entry held by the bridge, another route, or
+	 * learnt on another port; conversely, a bridge or LAG route must not
+	 * reuse an entry pointing at a standalone port.
+	 */
+	if (e.valid &&
+	    ((alone && (e.is_trunk || e.port != port) &&
+	      (h->fdb || h->routes > 1 ||
+	       (!e.is_static && (e.is_trunk || e.port != priv->r->port_ignore)))) ||
+	     (!alone && !e.is_trunk && otto_fdb_port_alone(priv, e.port)))) {
+		otto_fdb_nexthop_release(priv, nh);
+		return -EBUSY;
+	}
+
+	/* Nothing learns or refreshes the address on a port that is alone, and
+	 * an entry with a port only stays while it is static. The route that
+	 * gives up the last hold removes it.
+	 */
+	if (alone && !h->fdb &&
+	    (!e.valid || !e.is_static || e.is_trunk || e.port != port)) {
+		otto_fdb_uc_entry_setup(&e, port, nh->rvid, nh->mac);
+		otto_l2_write(priv, idx, &e);
+	}
+
+	nh->port = e.port;
+	nh->rvid = e.rvid;
+	nh->dev_id = e.stack_dev;
+	/* If the entry is already a valid next hop entry, don't change it, but
+	 * for the DMAC entry it names: every route through the entry holds that
+	 * one, and the entry may still name one given up while it stayed a next
+	 * hop, or, on RTL839x, the row of the device's old MAC.
+	 */
+	if (e.next_hop) {
+		if (e.nh_route_id == nh->dmac_id)
+			return 0;
+		e.nh_route_id = nh->dmac_id;
+		otto_l2_write(priv, idx, &e);
+		return 0;
+	}
+	e.next_hop = true;
+	e.nh_route_id = nh->dmac_id;		/* DMAC entry or route ID takes place of VID */
+	e.nh_vlan_target = false;
+
+	otto_l2_write(priv, idx, &e);
+
+	return 0;
+}
+
+/* Whether the row of @nh still holds the entry it took, as a next hop */
+static bool otto_fdb_nexthop_entry(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh,
+				   struct otto_l2_entry *e)
+{
+	return otto_fdb_nexthop_hold(priv, nh) &&
+	       otto_l2_holds(priv, nh->l2_id, nh->l2_seed, e) && e->next_hop;
+}
+
+bool otto_fdb_nexthop_present(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
+{
+	struct otto_l2_entry e = {};
+
+	guard(mutex)(&priv->reg_mutex);
+
+	return otto_fdb_nexthop_entry(priv, nh, &e);
+}
+
+bool otto_fdb_nexthop_current(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
+{
+	struct otto_l2_entry e = {};
+
+	guard(mutex)(&priv->reg_mutex);
+
+	return otto_fdb_nexthop_entry(priv, nh, &e) && e.port == nh->port;
+}
+
+void otto_fdb_nexthop_del(struct otto_dsa_priv *priv, struct otto_l3_nexthop *nh)
+{
+	guard(mutex)(&priv->reg_mutex);
+
+	otto_fdb_nexthop_release(priv, nh);
+}
+
+/* The entries written for next hops on @port, which joins a bridge or a LAG,
+ * go back to the switch to age and learn
+ */
+void otto_fdb_port_nexthops_unpin(struct otto_dsa_priv *priv, int port)
+{
+	struct otto_l2_hold *h;
+	unsigned long row;
+
+	lockdep_assert_held(&priv->reg_mutex);
+
+	xa_for_each(&priv->l2_holds, row, h) {
+		struct otto_l2_entry e = {};
+
+		if (!h->routes || h->fdb)
+			continue;
+
+		if (!otto_l2_holds(priv, h->row, h->seed, &e) || !e.is_static ||
+		    e.is_trunk || e.port != port)
+			continue;
+
+		e.is_static = false;
+		otto_l2_write(priv, h->row, &e);
+	}
 }
 
 int otto_fdb_port_add(struct dsa_switch *ds, int port,
@@ -339,6 +425,14 @@ int otto_fdb_port_add(struct dsa_switch *ds, int port,
 	if (IS_ERR(h))
 		return PTR_ERR(h);
 	h->fdb = true;
+
+	/* Routes forwarding through this entry to another port would follow it
+	 * to this one. Those of a port that is alone trap when they are placed
+	 * again; otto_fdb_nexthop_add() leaves the entry to the bridge.
+	 */
+	if (e.valid && e.next_hop && h->routes && !e.is_trunk &&
+	    e.port != port && otto_fdb_is_user_port(priv, e.port))
+		otto_l3_port_changed(priv, e.port);
 
 	otto_fdb_uc_entry_setup(&e, port, vid, mac);
 	otto_l2_write(priv, idx, &e);
@@ -378,11 +472,13 @@ int otto_fdb_port_del(struct dsa_switch *ds, int port,
 	if (idx == h->row && e.is_static) {
 		/* A route still forwarding through this address keeps it, as
 		 * the next hop it already is, reachable through no port of its
-		 * own.
+		 * own. It turns dynamic, as a flush of the port leaves it, so
+		 * that the switch learns the address again where it shows up.
 		 */
 		if (h->routes && e.next_hop) {
 			e.port = priv->r->port_ignore;
 			e.age = 0;
+			e.is_static = false;
 		} else {
 			e.valid = false;
 		}
@@ -448,31 +544,31 @@ static int otto_fdb_mc_group_alloc(struct otto_dsa_priv *priv, int port)
 
 	set_bit(mc_group, priv->mc_group_bm);
 	portmask = BIT_ULL(port);
-	priv->r->write_mcast_pmask(mc_group, portmask);
+	priv->r->l2_write_mcast_pmask(mc_group, portmask);
 
 	return mc_group;
 }
 
 static u64 otto_fdb_mc_group_add_port(struct otto_dsa_priv *priv, int mc_group, int port)
 {
-	u64 portmask = priv->r->read_mcast_pmask(mc_group);
+	u64 portmask = priv->r->l2_read_mcast_pmask(mc_group);
 
 	pr_debug("%s: %d\n", __func__, port);
 
 	portmask |= BIT_ULL(port);
-	priv->r->write_mcast_pmask(mc_group, portmask);
+	priv->r->l2_write_mcast_pmask(mc_group, portmask);
 
 	return portmask;
 }
 
 static u64 otto_fdb_mc_group_del_port(struct otto_dsa_priv *priv, int mc_group, int port)
 {
-	u64 portmask = priv->r->read_mcast_pmask(mc_group);
+	u64 portmask = priv->r->l2_read_mcast_pmask(mc_group);
 
 	pr_debug("%s: %d\n", __func__, port);
 
 	portmask &= ~BIT_ULL(port);
-	priv->r->write_mcast_pmask(mc_group, portmask);
+	priv->r->l2_write_mcast_pmask(mc_group, portmask);
 	if (!portmask)
 		clear_bit(mc_group, priv->mc_group_bm);
 
@@ -511,6 +607,36 @@ static bool otto_fdb_mac_is_unsnoop(const unsigned char *addr)
 	return false;
 }
 
+/*
+ * A LAG is represented by its primary member in the group, but the bridge
+ * deletes an entry once per member. Only the last deletion of a LAG may drop
+ * the entry: a member that leaves the LAG (and the bridge) must not take the
+ * group of the remaining members with it. Caller must hold priv->reg_mutex.
+ */
+static u64 otto_fdb_mc_group_del_lag_port(struct otto_dsa_priv *priv,
+					  int mc_group, int port)
+{
+	int g;
+
+	for (g = 0; g < MAX_LAGS; g++) {
+		u64 members = priv->lags_port_members[g];
+
+		if (!(members & BIT_ULL(port)) || members == BIT_ULL(port))
+			continue;
+
+		priv->mc_lag_del[mc_group] |= BIT_ULL(port);
+		if ((priv->mc_lag_del[mc_group] & members) != members)
+			return priv->r->l2_read_mcast_pmask(mc_group);
+
+		/* Only this LAG's bits: another LAG may share the group */
+		priv->mc_lag_del[mc_group] &= ~members;
+		port = priv->lag_primary[g];
+		break;
+	}
+
+	return otto_fdb_mc_group_del_port(priv, mc_group, port);
+}
+
 int otto_fdb_port_mdb_add(struct dsa_switch *ds, int port,
 			  const struct switchdev_obj_port_mdb *mdb,
 			  const struct dsa_db db)
@@ -527,7 +653,7 @@ int otto_fdb_port_mdb_add(struct dsa_switch *ds, int port,
 
 	if (priv->lag_non_primary & BIT_ULL(port)) {
 		pr_debug("%s: %d is lag slave. ignore\n", __func__, port);
-		return -EINVAL;
+		return 0;
 	}
 
 	if (otto_fdb_mac_is_unsnoop(mdb->addr)) {
@@ -572,11 +698,6 @@ int otto_fdb_port_mdb_del(struct dsa_switch *ds, int port,
 
 	pr_debug("In %s, port %d, mac %llx, vid: %d\n", __func__, port, mac, vid);
 
-	if (priv->lag_non_primary & BIT_ULL(port)) {
-		pr_info("%s: %d is lag slave. ignore\n", __func__, port);
-		return 0;
-	}
-
 	if (otto_fdb_mac_is_unsnoop(mdb->addr)) {
 		dev_dbg(priv->dev,
 			"%s: %pM might belong to an unsnoopable IP. ignore\n",
@@ -590,7 +711,7 @@ int otto_fdb_port_mdb_del(struct dsa_switch *ds, int port,
 	if (idx < 0)
 		return 0; /* TODO: Re-enable with a newer kernel: return idx; */
 
-	portmask = otto_fdb_mc_group_del_port(priv, e.mc_portmask_index, port);
+	portmask = otto_fdb_mc_group_del_lag_port(priv, e.mc_portmask_index, port);
 	if (!portmask) {
 		e.valid = false;
 		otto_l2_write(priv, idx, &e);
@@ -651,7 +772,7 @@ static void otto_fdb_dump_entry(struct seq_file *m, struct otto_dsa_priv *priv,
 				   e->mc_gip, e->mc_sip, e->vid, e->rvid);
 		}
 
-		portmask = priv->r->read_mcast_pmask(e->mc_portmask_index);
+		portmask = priv->r->l2_read_mcast_pmask(e->mc_portmask_index);
 		seq_printf(m, "  index %u ports", e->mc_portmask_index);
 		for (int i = 0; i < 64; i++) {
 			if (portmask & BIT_ULL(i))

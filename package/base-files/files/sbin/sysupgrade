@@ -462,10 +462,14 @@ else
 
 	[ -x /etc/init.d/network ] && /etc/init.d/network shutdown
 
-	ubus call system sysupgrade "$(json_dump)"
-	upgrade_rc=$?
-
-	[ -x /etc/init.d/network ] && /etc/init.d/network restart
-
-	exit $upgrade_rc
+	ubus -S call system sysupgrade "$(json_dump)"
+	rc=$?
+	# procd execs the stage2 upgrader without replying, so a dropped
+	# connection (UBUS_STATUS_CONNECTION_FAILED) means the handoff succeeded.
+	[ $rc -eq 10 ] && rc=0
+	if [ $rc -ne 0 ]; then
+		echo "Firmware upgrade request failed (ubus status $rc)." >&2
+		[ -x /etc/init.d/network ] && /etc/init.d/network restart
+	fi
+	exit $rc
 fi

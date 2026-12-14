@@ -1,0 +1,39 @@
+From: André Alves <andre.de.duarte10@proton.me>
+Subject: [PATCH] wifi: ath11k: ahb: avoid NULL ath11k_base in root PD notifier
+
+In ath11k_ahb_root_pd_state_notifier(), the ATH11K_RPROC_AFTER_POWERUP
+branch calls ath11k_dbg(NULL, ATH11K_DBG_AHB, "Root PD is UP\n"). When
+ATH11K_DEBUG is enabled and bit 0x01 (ATH11K_DBG_AHB) is set in
+debug_mask (or when ath11k_log_dbg tracing is enabled), __ath11k_dbg()
+and trace_ath11k_log_dbg() dereference ab->dev with ab == NULL, causing
+a kernel NULL pointer dereference oops during ath11k_ahb probe.
+
+This notifier belongs to the shared root PD rproc rather than an
+individual ath11k_base instance. Log directly via
+&rproc_info->tgt_rproc->dev (which stays held from before SSR notifier
+registration until after synchronous unregistration), gated on
+IS_ENABLED(CPTCFG_ATH11K_DEBUG) and (ath11k_debug_mask & ATH11K_DBG_AHB).
+When ATH11K_DEBUG is disabled, the branch is compiled out cleanly while
+still type-checked, preserving non-debug behavior.
+
+Signed-off-by: André Alves <andre.de.duarte10@proton.me>
+---
+ drivers/net/wireless/ath/ath11k/ahb.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/net/wireless/ath/ath11k/ahb.c b/drivers/net/wireless/ath/ath11k/ahb.c
+--- a/drivers/net/wireless/ath/ath11k/ahb.c
++++ b/drivers/net/wireless/ath/ath11k/ahb.c
+@@ -1351,7 +1351,11 @@ static int ath11k_ahb_root_pd_state_noti
+ 		mutex_unlock(&ath11k_userpd_req_lock);
+ 		break;
+ 	case ATH11K_RPROC_AFTER_POWERUP:
+-		ath11k_dbg(NULL, ATH11K_DBG_AHB, "Root PD is UP\n");
++		if (IS_ENABLED(CPTCFG_ATH11K_DEBUG) &&
++		    (ath11k_debug_mask & ATH11K_DBG_AHB))
++			dev_printk(KERN_DEBUG, &rproc_info->tgt_rproc->dev,
++				   "%s Root PD is UP\n",
++				   ath11k_dbg_str(ATH11K_DBG_AHB));
+ 		complete(&rproc_info->rootpd_ready);
+ 
+ 		spin_lock_bh(&ath11k_userpd_lock);

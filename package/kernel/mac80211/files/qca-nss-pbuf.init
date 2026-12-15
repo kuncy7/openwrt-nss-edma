@@ -50,8 +50,13 @@ apply_sysctl() {
 
   sysctl -w dev.nss.n2hcfg.n2h_high_water_core0="$n2h_high_water_core0" > /dev/null 2>&1
 
-  logger -t $NAME "$board - setting dev.nss.n2hcfg.n2h_wifi_pool_buf=$n2h_wifi_pool_buf"
-  sysctl -w dev.nss.n2hcfg.n2h_wifi_pool_buf="$n2h_wifi_pool_buf" > /dev/null 2>&1
+  # 0 leaves the Wi-Fi pool unset: the driver refuses anything below 32 before
+  # it reaches the firmware, so there is nothing to write.
+  if [ "$n2h_wifi_pool_buf" -gt 0 ]; then
+    logger -t $NAME "$board - setting dev.nss.n2hcfg.n2h_wifi_pool_buf=$n2h_wifi_pool_buf"
+    sysctl -w dev.nss.n2hcfg.n2h_wifi_pool_buf="$n2h_wifi_pool_buf" > /dev/null 2>&1 ||
+      logger -t $NAME -p user.warn "dev.nss.n2hcfg.n2h_wifi_pool_buf=$n2h_wifi_pool_buf was refused"
+  fi
 
   logger -t $NAME "$board - setting dev.nss.n2hcfg.n2h_high_water_core0=$n2h_high_water_core0"
   sysctl -w dev.nss.n2hcfg.n2h_high_water_core0="$n2h_high_water_core0" > /dev/null 2>&1
@@ -212,9 +217,10 @@ apply_nss_config() {
       #                       back. At 4096 a 256 MiB IPQ5018 with two
       #                       radios OOM-kills the AP daemon on a single
       #                       iperf3 run (Slab +18 MB, MemAvailable 0);
-      #                       2048 was measured to survive it. 0 is what
-      #                       QSDK uses here: the Wi-Fi rings draw from
-      #                       the general pool.
+      #                       2048 was measured to survive it. 0, QSDK's
+      #                       value here, means the pool is not set at
+      #                       all (see apply_sysctl): the firmware keeps
+      #                       its own default.
       #   extra_pbuf_core0    pbuf descriptor pages handed to the firmware
       #                       at init (kzalloc(PAGE_SIZE) each): 757 pages
       #                       at 3100000, 196 at 800000.

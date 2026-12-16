@@ -311,6 +311,12 @@ ubus -t 20 wait_for network.interface 2>/dev/null
 have_bridge() { ls -d /sys/class/net/*/bridge >/dev/null 2>&1; }
 poll_until 15 have_bridge
 
+# ECM learns from conntrack events that a connection is gone. The kernel's
+# default (2) allocates the event extension only while a ctnetlink listener
+# exists, so ask for it always, before ECM sees its first connection. The
+# qca-nss-ecm init does the same, but it is only reached through qca-nss-pbuf,
+# which returns early with Wi-Fi offload or the memory profile turned off.
+sysctl -qw net.netfilter.nf_conntrack_events=1 2>/dev/null
 modprobe ecm front_end_selection=1 2>/dev/null
 
 # Accelerate from the first packet of a flow instead of the default

@@ -4,6 +4,7 @@
 
 #include "ipq5018.dtsi"
 #include "ipq5018-ess.dtsi"
+#include "ipq5018-nss.dtsi"
 #include "ipq5018-qcn6122.dtsi"
 
 #include <dt-bindings/gpio/gpio.h>
@@ -26,8 +27,11 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		/* U-Boot hardcodes root=mtd:ubi_rootfs; override it */
-		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=2M";
+		/*
+		 * U-Boot hardcodes root=mtd:ubi_rootfs; override it.
+		 * 256 MB board: 512K is enough with patch 0828 (see the EX511 v2).
+		 */
+		bootargs-append = " root=/dev/ubiblock0_1 coherent_pool=512K";
 	};
 
 	/*
@@ -90,6 +94,25 @@
 		};
 	};
 
+	reserved-memory {
+		q6_region_qcn6122_1: q6-region-qcn6122-1@4d200000 {
+			reg = <0x0 0x4d200000 0x0 0xd00000>;
+			no-map;
+		};
+
+		m3_dump_qcn6122_1: m3-dump-qcn6122-1@4df00000 {
+			reg = <0x0 0x4df00000 0x0 0x100000>;
+			no-map;
+		};
+	};
+};
+
+/*
+ * 256 MB board: the stock firmware (AP-MP02.1, MP_256) reserves 8 MiB for
+ * the NSS core; ipq5018.dtsi sizes it for 512 MB boards.
+ */
+&nss_region {
+	reg = <0x0 0x40000000 0x0 0x800000>;
 };
 
 /*
@@ -336,26 +359,17 @@
 	};
 };
 
-/*
- * q6_region size (48MB) is already set by ipq5018-qcn6122.dtsi.
- *
- * ath11k Wi-Fi consumes too large memory spaces and too few spaces are
- * available for users. To prevent OOM when using LuCI or other softwares,
- * disable Wi-Fi related peripherals at the moment.
- *
- * This tree uses the multi-PD ath11k binding: enabling the QCN6122 here
- * also needs its own q6-region/m3-dump reserved-memory nodes, as on the
- * Archer AX55 v1.
- */
 &q6v5_wcss {
-	status = "disabled";
-
-	boot-args = <0x2 0x4 0x2 0x1b 0x0 0x0>;
-	/* pcie:1, len:4, updid:2, reset:gpio27 */
+	boot-args = <
+			/*       type:	*/	0x2	/* PCIE1	*/
+			/*     length:	*/	4
+			/*     UPD ID:	*/	2
+			/* reset GPIO:	*/	27
+			/*   reserved:	*/	0 0>;
 };
 
 &wifi {
-	status = "disabled";
+	status = "okay";
 
 	qcom,rproc = <&q6v5_wcss>;
 	qcom,ath11k-fw-memory-mode = <2>;
@@ -365,11 +379,14 @@
 };
 
 &wifi1 {
-	status = "disabled";
+	status = "okay";
 
 	qcom,rproc = <&q6v5_wcss>;
 	qcom,ath11k-fw-memory-mode = <2>;
 	qcom,calibration-variant = "Mercusys-MR80X-v2";
+
+	memory-region = <&q6_region_qcn6122_1>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_1>;
+	memory-region-names = "q6-region", "m3-region", "m3-dump";
 
 	ieee80211-freq-limit = <5150000 5730000>;
 };

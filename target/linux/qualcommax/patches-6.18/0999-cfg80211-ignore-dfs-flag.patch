@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: zsyn666 <zsyn666@users.noreply.github.com>
+Subject: [PATCH] cfg80211: ignore the DFS flag when deriving channel flags
+
+RAX3000Q uses channel 36 with HE160; the 160 MHz span includes the DFS
+channels 52-64, so hostapd performs a 60 s CAC before bringing the AP up
+on every boot.
+
+Drop the NL80211_RRF_DFS -> IEEE80211_CHAN_RADAR mapping in
+map_regdom_flags() so both cfg80211 and the self-managed ath11k regdomain
+report these channels as ordinary ones, letting hostapd and cfg80211
+accept the 160 MHz chandef without CAC.
+
+---
+--- a/net/wireless/reg.c
++++ b/net/wireless/reg.c
+@@ -1571,8 +1571,10 @@
+ 	u32 channel_flags = 0;
+ 	if (rd_flags & NL80211_RRF_NO_IR_ALL)
+ 		channel_flags |= IEEE80211_CHAN_NO_IR;
+-	if (rd_flags & NL80211_RRF_DFS)
+-		channel_flags |= IEEE80211_CHAN_RADAR;
++	/*
++	 * Do not flag DFS channels as radar: start 160 MHz on channel 36
++	 * immediately instead of waiting out the 60 s CAC at boot.
++	 */
+ 	if (rd_flags & NL80211_RRF_NO_OFDM)
+ 		channel_flags |= IEEE80211_CHAN_NO_OFDM;
+ 	if (rd_flags & NL80211_RRF_NO_OUTDOOR)

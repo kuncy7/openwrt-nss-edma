@@ -168,8 +168,23 @@ static int otto_tc_parse_flow_rule(struct otto_dsa_priv *priv,
 		if (match.mask->vlan_tpid &&
 		    match.key->vlan_tpid != htons(ETH_P_8021Q))
 			return -EOPNOTSUPP;
-		flow->rule.itag = match.key->vlan_id;
-		flow->rule.itag_m = match.mask->vlan_id;
+		if (match.mask->vlan_id && match.mask->vlan_id != VLAN_VID_MASK)
+			return -EOPNOTSUPP;
+
+		/* An inner tag, and no S-tag before it */
+		flow->rule.itag_exist = true;
+		flow->rule.itag_exist_m = true;
+		flow->rule.otag_exist_m = true;
+
+		/* The VID field holds the PVID for a priority tag (VID 0) */
+		if (match.mask->vlan_id) {
+			flow->rule.itag_fmt = !match.key->vlan_id;
+			flow->rule.itag_fmt_m = true;
+		}
+		if (match.key->vlan_id) {
+			flow->rule.itag = match.key->vlan_id;
+			flow->rule.itag_m = match.mask->vlan_id;
+		}
 	}
 
 	/* cls_flower keeps IPv4 and IPv6 addresses in one union, so an IPv4
@@ -260,26 +275,6 @@ static int otto_tc_validate_flow_actions(struct flow_rule *rule)
 	return 0;
 }
 
-static int otto_tc_parse_fwd(struct otto_dsa_priv *priv,
-			     const struct flow_action_entry *act, struct rtl83xx_flow *flow)
-{
-	struct net_device *dev = act->dev;
-	int port;
-
-	port = otto_dsa_port_from_netdev(dev, priv);
-	if (port < 0) {
-		netdev_info(dev, "not a DSA port on this switch\n");
-		return -EINVAL;
-	}
-
-	flow->rule.fwd_sel = true;
-	flow->rule.fwd_data = port;
-	dev_dbg(priv->dev, "redirect/mirror to port %d\n", port);
-	otto_tc_flow_bypass_all(flow);
-
-	return 0;
-}
-
 static int otto_tc_add_flow(struct otto_dsa_priv *priv, struct flow_cls_offload *f,
 			    struct rtl83xx_flow *flow)
 {
@@ -356,27 +351,25 @@ static int otto_tc_add_flow(struct otto_dsa_priv *priv, struct flow_cls_offload 
 			return -EOPNOTSUPP;
 
 		case FLOW_ACTION_REDIRECT:
-			dev_dbg(priv->dev, "action REDIRECT\n");
-			err = otto_tc_parse_fwd(priv, act, flow);
-			if (err)
-				return err;
-			flow->rule.fwd_act = PIE_ACT_REDIRECT_TO_PORT;
-			break;
-
 		case FLOW_ACTION_MIRRED:
-			dev_dbg(priv->dev, "action MIRRED\n");
-			if (!priv->r->pie_mirror_group) {
-				err = otto_tc_parse_fwd(priv, act, flow);
-				if (err)
-					return err;
-				flow->rule.fwd_act = PIE_ACT_COPY_TO_PORT;
-				break;
-			}
 			port = otto_dsa_port_from_netdev(act->dev, priv);
 			if (port < 0) {
-				netdev_info(act->dev, "not a DSA port on this switch\n");
-				return -EINVAL;
+				NL_SET_ERR_MSG_MOD(f->common.extack,
+						   "target must be a user port on this switch");
+				return port;
 			}
+
+			if (act->id == FLOW_ACTION_REDIRECT || !priv->mirror->pie_group) {
+				flow->rule.fwd_sel = true;
+				flow->rule.fwd_data = port;
+				if (act->id == FLOW_ACTION_REDIRECT)
+					flow->rule.fwd_act = PIE_ACT_REDIRECT_TO_PORT;
+				else
+					flow->rule.fwd_act = PIE_ACT_COPY_TO_PORT;
+				otto_tc_flow_bypass_all(flow);
+				break;
+			}
+
 			/* A copy through the forwarding action would take over the
 			 * forwarding decision of the L3 rules in later blocks.
 			 */
@@ -418,7 +411,7 @@ static void otto_tc_drops_poll(struct work_struct *work)
 
 	for (int port = 0; port < priv->r->cpu_port; port++)
 		if (priv->drops_ports & BIT_ULL(port))
-			priv->r->qos_queue_drops_update(priv, port);
+			priv->qos->queue_drops_update(priv, port);
 
 	if (priv->drops_ports)
 		queue_delayed_work(priv->wq, &priv->drops_work, OTTO_TC_DROPS_POLL_INTERVAL);
@@ -452,11 +445,11 @@ int otto_tc_init(struct otto_dsa_priv *priv)
 /* Zero a PIE rule's LOG-table packet counter */
 static void otto_tc_packet_cntr_clear(struct otto_dsa_priv *priv, int counter)
 {
-	if (counter < 0 || !priv->r->packet_cntr_clear)
+	if (counter < 0 || !priv->stats->packet_cntr_clear)
 		return;
 
 	mutex_lock(&priv->reg_mutex);
-	priv->r->packet_cntr_clear(priv, counter);
+	priv->stats->packet_cntr_clear(priv, counter);
 	mutex_unlock(&priv->reg_mutex);
 }
 
@@ -467,7 +460,7 @@ static void otto_tc_packet_cntr_clear(struct otto_dsa_priv *priv, int counter)
 static void otto_tc_packet_cntr_put(struct otto_dsa_priv *priv, int counter)
 {
 	otto_tc_packet_cntr_clear(priv, counter);
-	if (!priv->r->pie_rule_id_is_log_counter)
+	if (!priv->pie->rule_id_is_log_counter)
 		otto_stats_packet_cntr_free(priv, counter);
 }
 
@@ -476,7 +469,7 @@ static void otto_tc_flow_free(void *ptr, void *arg)
 	struct rtl83xx_flow *flow = ptr;
 	struct otto_dsa_priv *priv = arg;
 
-	priv->r->pie_rule_rm(priv, &flow->rule);
+	priv->pie->rule_rm(priv, &flow->rule);
 	otto_tc_packet_cntr_put(priv, flow->rule.packet_cntr);
 	if (flow->rule.mir_sel)
 		otto_mirror_group_put(priv, flow->rule.mir_data);
@@ -536,7 +529,7 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
 
 	dev_dbg(priv->dev, "configuring flower rule\n");
 
-	if (!priv->r->packet_cntr_read || !priv->r->packet_cntr_clear)
+	if (!priv->stats->packet_cntr_read || !priv->stats->packet_cntr_clear)
 		return -EOPNOTSUPP;
 
 	dev_dbg(priv->dev, "cookie %08lx\n", f->cookie);
@@ -605,7 +598,7 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
 	 * Elsewhere the rule logs into a counter of its own from the allocator.
 	 */
 	flow->rule.log_sel = true;
-	if (!priv->r->pie_rule_id_is_log_counter) {
+	if (!priv->pie->rule_id_is_log_counter) {
 		flow->rule.packet_cntr = otto_stats_packet_cntr_alloc(priv);
 		if (flow->rule.packet_cntr < 0) {
 			err = -ENOSPC;
@@ -614,11 +607,11 @@ static int otto_tc_configure_flower(struct otto_dsa_priv *priv,
 		flow->rule.log_data = flow->rule.packet_cntr;
 	}
 
-	err = priv->r->pie_rule_add(priv, &flow->rule);
+	err = priv->pie->rule_add(priv, &flow->rule);
 	if (err)
 		goto out_remove;
 
-	if (priv->r->pie_rule_id_is_log_counter)
+	if (priv->pie->rule_id_is_log_counter)
 		flow->rule.packet_cntr = flow->rule.id;
 	if (flow->may_match_bcast)
 		p->pie_bcast++;
@@ -673,7 +666,7 @@ static int otto_tc_delete_flower(struct otto_dsa_priv *priv,
 	if (err)
 		goto out_unlock;
 
-	priv->r->pie_rule_rm(priv, &flow->rule);
+	priv->pie->rule_rm(priv, &flow->rule);
 	priv->ports[flow->rule.spn].pie_rules--;
 	if (flow->may_match_bcast)
 		priv->ports[flow->rule.spn].pie_bcast--;
@@ -718,7 +711,7 @@ static int otto_tc_stats_flower(struct otto_dsa_priv *priv,
 	 */
 	if (flow->rule.packet_cntr >= 0) {
 		mutex_lock(&priv->reg_mutex);
-		total_packets = priv->r->packet_cntr_read(priv, flow->rule.packet_cntr);
+		total_packets = priv->stats->packet_cntr_read(priv, flow->rule.packet_cntr);
 		mutex_unlock(&priv->reg_mutex);
 		dev_dbg(priv->dev, "total packets: %u\n", total_packets);
 
@@ -739,7 +732,7 @@ out_unlock:
 static int otto_tc_pie_cls_flower_add(struct otto_dsa_priv *priv, int port,
 				      struct flow_cls_offload *cls, bool ingress)
 {
-	if (!ingress || !priv->r->pie_cls_flower)
+	if (!ingress || !priv->pie->cls_flower)
 		return -EOPNOTSUPP;
 
 	/* No goto chain is offloaded, so in hardware a rule of another chain
@@ -756,7 +749,7 @@ static int otto_tc_pie_cls_flower_add(struct otto_dsa_priv *priv, int port,
 static int otto_tc_pie_cls_flower_del(struct otto_dsa_priv *priv,
 				      struct flow_cls_offload *cls, bool ingress)
 {
-	if (!ingress || !priv->r->pie_cls_flower)
+	if (!ingress || !priv->pie->cls_flower)
 		return -ENOENT;
 
 	return otto_tc_delete_flower(priv, cls);
@@ -765,7 +758,7 @@ static int otto_tc_pie_cls_flower_del(struct otto_dsa_priv *priv,
 static int otto_tc_pie_cls_flower_stats(struct otto_dsa_priv *priv,
 					struct flow_cls_offload *cls, bool ingress)
 {
-	if (!ingress || !priv->r->pie_cls_flower)
+	if (!ingress || !priv->pie->cls_flower)
 		return -ENOENT;
 
 	return otto_tc_stats_flower(priv, cls);
@@ -912,7 +905,7 @@ int otto_tc_930x_port_rate_police_add(struct dsa_switch *ds, int port,
 			return err;
 	} else {
 		/* the bucket is 16 bit wide and has to hold the burst and one frame */
-		burst = min_t(u32, act->police.burst, U16_MAX - priv->r->max_frame);
+		burst = min_t(u32, act->police.burst, U16_MAX - priv->mac->max_frame);
 
 		err = regmap_write(priv->map, addr + 4, burst);
 		if (err)
@@ -1084,10 +1077,10 @@ static void otto_tc_qdisc_stats(struct otto_dsa_priv *priv, int port, int queue,
 	struct rtnl_link_stats64 hw, sw;
 	struct Qdisc *root;
 
-	if (!priv->r->qos_queue_drops_update)
+	if (!priv->qos->queue_drops_update)
 		return;
 
-	priv->r->qos_queue_drops_update(priv, port);
+	priv->qos->queue_drops_update(priv, port);
 	for (int q = 0; q < MAX_PRIOS; q++)
 		if (queue < 0 || q == queue)
 			drops += pp->queues[q].drops;
@@ -1125,7 +1118,7 @@ static void otto_tc_drops_track(struct otto_dsa_priv *priv, int port)
 	struct otto_dsa_port *pp = &priv->ports[port];
 	bool track = pp->tbf.offloaded || pp->red.offloaded || pp->ets_offloaded;
 
-	if (!priv->r->qos_queue_drops_update)
+	if (!priv->qos->queue_drops_update)
 		return;
 
 	for (int queue = 0; queue < MAX_PRIOS; queue++)
@@ -1304,14 +1297,14 @@ static int otto_tc_storm_bcast_add(struct otto_dsa_priv *priv, int port,
 	int err;
 
 	rate = div_u64(min_t(u64, act->police.rate_pkt_ps, U32_MAX) * 1000,
-		       priv->r->storm_milli_pkts);
-	if (!rate || rate > priv->r->storm_max_rate) {
+		       priv->storm->milli_pkts);
+	if (!rate || rate > priv->storm->max_rate) {
 		NL_SET_ERR_MSG_MOD(cls->common.extack,
 				   "the rate is outside the range of the broadcast limiter");
 		return -EOPNOTSUPP;
 	}
 
-	if (!burst || burst > priv->r->storm_max_burst) {
+	if (!burst || burst > priv->storm->max_burst) {
 		NL_SET_ERR_MSG_MOD(cls->common.extack,
 				   "the burst is outside the range of the broadcast limiter");
 		return -EOPNOTSUPP;
@@ -1337,7 +1330,7 @@ static int otto_tc_storm_bcast_add(struct otto_dsa_priv *priv, int port,
 		}
 	}
 
-	err = priv->r->storm_bcast_set(priv, port, rate, burst);
+	err = priv->storm->bcast_set(priv, port, rate, burst);
 	if (!err) {
 		p->storm_bcast = cls->cookie;
 		p->storm_bcast_police = act->hw_index;
@@ -1358,7 +1351,7 @@ static int otto_tc_storm_bcast_del(struct otto_dsa_priv *priv, int port,
 	if (p->storm_bcast != cls->cookie)
 		return -ENOENT;
 
-	err = priv->r->storm_bcast_set(priv, port, 0, 0);
+	err = priv->storm->bcast_set(priv, port, 0, 0);
 	if (!err)
 		p->storm_bcast = 0;
 
@@ -1379,7 +1372,7 @@ int otto_tc_cls_flower_add(struct dsa_switch *ds, int port,
 	/* a single rate/bandwidth limiter action on all frames is handled as port policing */
 	act = otto_tc_rate_policy_extract(cls);
 
-	if (ingress && priv->r->storm_bcast_set && otto_tc_flower_is_bcast_storm(cls, act))
+	if (ingress && priv->storm && otto_tc_flower_is_bcast_storm(cls, act))
 		return otto_tc_storm_bcast_add(priv, port, cls, act);
 
 	/* everything else is offloaded to the PIE engine */
@@ -1449,7 +1442,7 @@ int otto_tc_cls_flower_del(struct dsa_switch *ds, int port,
 			return ret;
 	}
 
-	if (ingress && priv->r->storm_bcast_set) {
+	if (ingress && priv->storm) {
 		ret = otto_tc_storm_bcast_del(priv, port, cls);
 		if (ret != -ENOENT)
 			return ret;
@@ -1512,7 +1505,7 @@ static void otto_tc_red_apply(struct otto_dsa_priv *priv, int port, bool queues)
 	bool root = otto_tc_red_usable(&pp->red);
 	int ret;
 
-	if (!priv->r->qos_red_set)
+	if (!priv->qos->red_set)
 		return;
 
 	for (int queue = 0; queue < MAX_PRIOS; queue++) {
@@ -1522,7 +1515,7 @@ static void otto_tc_red_apply(struct otto_dsa_priv *priv, int port, bool queues)
 			params[queue] = &pp->queue_red[queue].params;
 	}
 
-	ret = priv->r->qos_red_set(priv, port, params);
+	ret = priv->qos->red_set(priv, port, params);
 
 	if (root && !ret && !pp->red.offloaded)
 		otto_tc_qdisc_stats(priv, port, -1, &pp->red.stats, NULL, true);
@@ -1570,10 +1563,10 @@ static void otto_tc_ets_apply(struct otto_dsa_priv *priv, int port)
 		if (!offload)
 			otto_tc_tbf_apply(priv, port, queue, false);
 		else if (pp->queues[queue].ets_weight)
-			priv->r->qos_queue_sched_set(priv, port, queue,
-						     pp->queues[queue].ets_weight, false);
+			priv->qos->queue_sched_set(priv, port, queue,
+						   pp->queues[queue].ets_weight, false);
 		else
-			priv->r->qos_queue_sched_set(priv, port, queue, 1, true);
+			priv->qos->queue_sched_set(priv, port, queue, 1, true);
 
 		if (offload && (priv->red_ports & BIT_ULL(port)) && !pp->red.offloaded &&
 		    !pp->queue_red[queue].offloaded)
@@ -1646,7 +1639,7 @@ static int otto_tc_setup_qdisc_ets(struct otto_dsa_priv *priv, int port,
 	unsigned int band;
 	u32 child;
 
-	if (!priv->r->qos_queue_sched_set || qopt->parent != TC_H_ROOT)
+	if (!priv->qos->queue_sched_set || qopt->parent != TC_H_ROOT)
 		return -EOPNOTSUPP;
 
 	switch (qopt->command) {
@@ -1722,7 +1715,7 @@ static int otto_tc_setup_qdisc_red(struct otto_dsa_priv *priv, int port,
 	struct otto_dsa_red *red, *prev;
 	int queue = -1;
 
-	if (!priv->r->qos_red_set)
+	if (!priv->qos->red_set)
 		return -EOPNOTSUPP;
 
 	if (qopt->parent == TC_H_ROOT) {

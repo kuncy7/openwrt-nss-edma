@@ -1,0 +1,43 @@
+# TP-Link's U-Boot starts the other rootfs slot only when an image fails to
+# load. An image that boots but cannot be reached leaves no way back without
+# UART, other than the stock firmware through the web recovery.
+#
+# Pressing WPS in the failsafe window switches to the other slot and reboots.
+# Reset still enters failsafe. The U-Boot environment is written only then.
+
+tplink_slot_switch() {
+	[ "$pi_preinit_no_failsafe" = "y" ] && return
+
+	case "$(board_name)" in
+	tplink,archer-air-r5-v1)
+		[ "$(cat /tmp/failsafe_button 2>/dev/null)" = "wps" ] || return
+		;;
+	*)
+		return
+		;;
+	esac
+
+	local cfg=/tmp/tplink_fw_env.config
+	local idx=1
+	local mtd
+
+	mtd=$(find_mtd_index "0:APPSBLENV")
+	[ -n "$mtd" ] || return
+
+	# /etc/fw_env.config is on the overlay, which is not mounted yet
+	echo "/dev/mtd$mtd 0x0 0x40000 0x20000" > "$cfg"
+
+	# The running slot, not tp_boot_idx: U-Boot may have fallen back
+	grep -q 'ubi.mtd=rootfs_1' /proc/cmdline && idx=0
+
+	. /lib/upgrade/platform.sh
+	echo "- WPS pressed, switching to rootfs slot $idx -" > /dev/kmsg
+	tplink_set_boot_idx "$idx" "$cfg" || {
+		echo "- slot switch failed, entering failsafe -" > /dev/kmsg
+		return
+	}
+	sync
+	reboot -f
+}
+
+boot_hook_add preinit_main tplink_slot_switch

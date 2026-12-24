@@ -86,6 +86,10 @@ image. Back to stock: hold Reset while powering on until the LED is solid red, s
 the PC to 192.168.0.10/24, open http://192.168.0.1 and upload the official TP-Link
 firmware. That recovery page checks the RSA signature, so it refuses OpenWrt
 images.
+If an image boots but cannot be reached, press WPS in the failsafe window: the
+board switches to the other rootfs slot and reboots. Press and release it, a
+button held since power-on is not seen, and stop when the board reboots, or the
+next boot takes it as another press. Reset in the same window enters failsafe.
 
 The Xiaomi Mi Router AX3000T v2 is the exception for the first install: from
 stock it is installed from a RAM-booted initramfs (steps in the commit that adds

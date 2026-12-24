@@ -36,7 +36,8 @@ xiaomi_initramfs_prepare() {
 	ubiformat /dev/mtd$kern_mtdnum -y
 }
 
-# tplink_set_boot_idx <slot>: point TP-Link's U-Boot at a rootfs slot.
+# tplink_set_boot_idx <slot> [fw_env.config]: point TP-Link's U-Boot at a
+# rootfs slot.
 # Some units ship with a U-Boot environment whose CRC is bad (seen on an
 # Archer AX55 v4); their U-Boot then runs its built-in defaults. fw_setenv
 # replaces such an environment with the uboot-envtools defaults, whose
@@ -45,13 +46,14 @@ xiaomi_initramfs_prepare() {
 # command together with the slot in that case.
 tplink_set_boot_idx() {
 	local script=/tmp/tp_boot_idx.fwenv
+	local cfg="${2:-/etc/fw_env.config}"
 
 	echo "tp_boot_idx $1" > "$script"
-	if fw_printenv 2>&1 >/dev/null | grep -q 'Bad CRC'; then
+	if fw_printenv -c "$cfg" 2>&1 >/dev/null | grep -q 'Bad CRC'; then
 		echo "U-Boot environment has a bad CRC, writing bootcmd bootipq as well"
 		echo "bootcmd bootipq" >> "$script"
 	fi
-	fw_setenv -s "$script"
+	fw_setenv -c "$cfg" -s "$script"
 }
 
 remove_oem_ubi_volume() {

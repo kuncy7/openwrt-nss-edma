@@ -1,0 +1,75 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: tag_yt921x_8021q: carry a frame sent on a bridged
+ port in the bridge's VLAN
+
+Under yt921x-8021q a port that joins a VLAN-unaware bridge takes the
+bridge's tag_8021q VLAN as its PVID, and the bridge sends through it
+with offload_fwd_mark, in that VLAN, with the switch forwarding by its
+own FDB. yt921x_8021q_bridge_join() keeps the port an untagged member
+of its standalone VLAN as well, so that what the host sends on the port
+itself still leaves through that port.
+
+The software flowtable sends exactly such frames: once a flow is in it,
+FLOW_OFFLOAD_XMIT_DIRECT hands the packets to the bridge port the
+bridge's FDB names, bypassing the bridge. The receive side of the
+tagger is imprecise for a bridge - a frame from any port of it is
+handed to one port of that bridge - so the bridge's FDB often names the
+wrong port, and the standalone VLAN then puts the frame out of exactly
+that wrong port. With NSS off and flow_offloading on, that is what 782
+fixed for qca-8021q (TCP stalling after the handshake on an RT-AX89X).
+
+Carry a unicast frame sent on a bridged port in the bridge's VLAN, as
+782 does: the switch then delivers it by its FDB, to the port the
+station is really behind. Only unicast moves: the flowtable sends
+nothing else this way, and a broadcast or multicast frame sent on the
+port itself (arping -I lan1, a packet socket bound to the port, the
+link-local frames) would otherwise be flooded to every port of the
+bridge. Those keep the port's standalone VLAN, as before. Only the
+VLAN-unaware case is handled here; 0987, which adds VLAN-aware bridges,
+handles theirs the way 782 does.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+with NSS off (host path), flow_offloading 1 and the client on lan3,
+not br-lan's first port, single-connection HTTPS downloads ran at
+348-391 Mbit/s over IPv4 and over IPv6 until the file (750-795 MB)
+was complete, without a stall; with flow_offloading 0 the same IPv6
+download ran at about 190 Mbit/s. With the change switched off in a
+test build and flow_offloading 1, a 95 MB download by the client on
+lan3 got no data at all, twice; with it on again the download
+completed, at about 110 Mbit/s.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -14,6 +14,7 @@
+  * drivers/net/dsa/yt921x.c).
+  */
+ #include <linux/dsa/8021q.h>
++#include <linux/etherdevice.h>
+ #include <linux/if_bridge.h>
+ #include <linux/if_vlan.h>
+ #include <net/dsa.h>
+@@ -84,6 +85,21 @@ static struct sk_buff *yt921x_8021q_xmit
+ 			return skb;
+ 
+ 		tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
++	} else if (bridge && bridge->tx_fwd_offload &&
++		   !br_vlan_enabled(bridge->dev) &&
++		   is_unicast_ether_addr(eth_hdr(skb)->h_dest)) {
++		/* A unicast frame sent on a bridged port itself, not by the
++		 * bridge: the flowtable transmits its flows this way
++		 * (FLOW_OFFLOAD_XMIT_DIRECT), to the port the bridge learnt
++		 * the station on. With imprecise RX that is often not the
++		 * port the station is behind, and the port's standalone VLAN,
++		 * which yt921x_8021q_bridge_join() keeps for the frames the
++		 * host sends on the port itself, would put the frame out of
++		 * exactly that port. In the bridge's VLAN the switch delivers
++		 * it by its own FDB instead. Broadcast and multicast keep the
++		 * port's VLAN, or they would be flooded to the whole bridge.
++		 */
++		tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
+ 	}
+ 
+ 	if (yt921x_8021q_upper_tagged(skb, netdev))

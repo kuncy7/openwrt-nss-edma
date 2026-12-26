@@ -1,0 +1,101 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: notify a user port's new address on a conduit
+ change
+
+A user port without an address of its own (dp->mac zero, no mac-address
+in the device tree) uses its conduit's, and dsa_port_change_conduit()
+gives it the new conduit's with eth_hw_addr_inherit(). That only copies
+the address: no NETDEV_CHANGEADDR goes out, so nothing that follows the
+port's address hears of the change. An 802.1Q upper that is up and
+inherited the port's address (created without one, NET_ADDR_STOLEN)
+keeps the old conduit's address, and its real_dev_addr still says the
+port has that one. The 8021q code then neither lets the upper follow
+(vlan_sync_address() runs on NETDEV_CHANGEADDR only) nor puts the
+upper's address on the port's unicast list, as it does for an upper
+with an address of its own, and nothing brings that address into the
+new conduit's RX filter.
+
+Measured on a Xiaomi CR8816 (YT9215S, yt921x-8021q, NSS on; lan1-3 in a
+VLAN-unaware br-lan on eth1 = port 8, wan standalone on eth0 = port 4),
+a peer on lan3 with eth0.35 192.0.2.2/24:
+
+  ip link add link lan3 name lan3.35 type vlan id 35
+  ip addr add 192.0.2.1/24 dev lan3.35; ip link set lan3.35 up
+  ping 192.0.2.2                          # works
+  ip link set lan3 nomaster               # still works
+  ip link set lan3 type dsa conduit eth0  # fails (0/3), every time
+
+The peer gets the requests and replies, but no reply reaches lan3
+(tcpdump on lan3 sees none); "conduit eth1" makes it work again,
+"conduit eth0" fails again. With lan3 moved to eth0 first and lan3.35
+created there, it works, on eth1 too and back on eth0.
+
+lan3.35 was created while lan3 had eth1's address and keeps it after
+the move, so the peer replies to eth1's address, which arrives on eth0.
+eth0 drops it: dwmac1000 filters unicast (IFF_UNICAST_FLT), tag_yt921x,
+the tagger at probe, has no promisc_on_conduit and the switch to
+yt921x-8021q at runtime does not revisit that, and wan has eth0's own
+address, so eth0's filter holds eth0's address only. eth1 is
+promiscuous through the bridge, which is why lan3.35 with eth0's
+address passes there. Checked on the unit after the failing move:
+lan3 had eth0's address, lan3.35 still eth1's, eth0 promiscuity 0;
+"ip link set lan3.35 down; ip link set lan3.35 up" made the ping work
+at once, and so did setting lan3.35's address by hand - both put its
+address on lan3's unicast list, which reaches eth0's filter.
+The switch side - VLAN 35 members and untag
+bits, port isolation, FID, the tagger's lookup - ends up the same in
+both orders.
+
+Send NETDEV_CHANGEADDR for the port when a conduit change gave it a new
+address, after the move is complete, as dev_set_mac_address() does. An
+upper that inherited the address then follows it (vlan_sync_address(),
+which notifies in turn, so its neighbours are flushed and the next ARP
+request tells the peer the new address), a bridge moves the port's
+local FDB entry and recomputes its own address, and qca-dsa-nss gives
+the NSS VLAN interfaces the new MAC. A port with an address of its own,
+wan here, keeps it, and nothing is sent.
+
+Tested on the same unit with this patch: the repro above passes in
+every step; lan3.35 takes eth0's address on the move and eth1's on the
+way back, and 1472-byte pings pass on eth0 too.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/user.c
++++ b/net/dsa/user.c
+@@ -2918,6 +2918,7 @@ int dsa_user_change_conduit(struct net_d
+ {
+ 	struct net_device *old_conduit = dsa_user_to_conduit(dev);
+ 	struct dsa_port *dp = dsa_user_to_port(dev);
++	u8 old_addr[ETH_ALEN] __aligned(2);
+ 	struct dsa_switch *ds = dp->ds;
+ 	struct net_device *upper;
+ 	struct list_head *iter;
+@@ -2963,6 +2964,8 @@ int dsa_user_change_conduit(struct net_d
+ 	if (err)
+ 		goto out_revert_old_conduit_unlink;
+ 
++	ether_addr_copy(old_addr, dev->dev_addr);
++
+ 	err = dsa_port_change_conduit(dp, conduit, extack);
+ 	if (err)
+ 		goto out_revert_conduit_link;
+@@ -2975,6 +2978,18 @@ int dsa_user_change_conduit(struct net_d
+ 			    ERR_PTR(err));
+ 	}
+ 
++	/* A port without an address of its own has just taken the new
++	 * conduit's (eth_hw_addr_inherit() in dsa_port_change_conduit()),
++	 * which notifies nobody. Tell those who follow the port's address,
++	 * as dev_set_mac_address() would: an 802.1Q upper that inherited it
++	 * would otherwise keep the old conduit's address, which nothing puts
++	 * into the new conduit's unicast filter, so the frames sent to it are
++	 * dropped there; a bridge would keep the old address as the port's
++	 * local FDB entry.
++	 */
++	if (!ether_addr_equal(old_addr, dev->dev_addr))
++		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
++
+ 	return 0;
+ 
+ out_revert_conduit_link:

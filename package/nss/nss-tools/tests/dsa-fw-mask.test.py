@@ -6,8 +6,9 @@ tree in a tempdir and the sourced copy is rewritten to look there. Covered:
 a two-CPU-port board with the wan port on the second CPU port (Redmi
 AX5400, CMCC PZ-L8, Cudy P5 from board.d, and a CR8806 whose wan conduit
 was moved by hand) - the firmware needs both GMACs; the same board with
-every user port on one conduit - the idle CPU port stays out; a GMAC with
-a WAN PHY of its own, up and down; and a switchless board.
+every user port on one conduit - the idle CPU port stays out; the Xiaomi
+CR8816 (YT9215S) both ways, with the yt921x-8021q tagger; a GMAC with a WAN
+PHY of its own, up and down; and a switchless board.
 """
 from pathlib import Path
 import os
@@ -39,17 +40,25 @@ OWN_PHY_DOWN = {
 }
 SWITCHLESS = {'eth0': (0, False, True, [])}
 
-# name, board, expected fw_mask, expected conduit, expected user ports
+# The user ports' driver and the tag_8021q tagger nss_dsa_tagger() maps it to.
+TAGGER = {'qca8k': 'qca-8021q', 'yt921x': 'yt921x-8021q'}
+
+# name, board, expected fw_mask, expected conduit, expected user ports,
+# switch driver. The CR8816 has the CR8806's shape on a YT9215S: wan on
+# port 4 behind the GE PHY (gmac0, eth0), lan1-3 on port 8 (gmac1, eth1);
+# the second case is the same board with wan left on port 8.
 cases = [
-    ('wan on the second CPU port', CPU0_WAN, '0x3', 'eth1', 'lan1 lan2 lan3'),
-    ('every user port on one conduit', ONE_CONDUIT, '0x2', 'eth1', 'lan1 lan2 lan3 wan'),
-    ('own WAN PHY, up', OWN_PHY_UP, '0x3', 'eth1', 'lan1 lan2 lan3'),
-    ('own WAN PHY, down', OWN_PHY_DOWN, '0x2', 'eth1', 'lan1 lan2 lan3'),
-    ('switchless', SWITCHLESS, '0x1', '', ''),
+    ('wan on the second CPU port', CPU0_WAN, '0x3', 'eth1', 'lan1 lan2 lan3', 'qca8k'),
+    ('every user port on one conduit', ONE_CONDUIT, '0x2', 'eth1', 'lan1 lan2 lan3 wan', 'qca8k'),
+    ('cr8816 wan on port 4', CPU0_WAN, '0x3', 'eth1', 'lan1 lan2 lan3', 'yt921x'),
+    ('cr8816 all on port 8', ONE_CONDUIT, '0x2', 'eth1', 'lan1 lan2 lan3 wan', 'yt921x'),
+    ('own WAN PHY, up', OWN_PHY_UP, '0x3', 'eth1', 'lan1 lan2 lan3', 'qca8k'),
+    ('own WAN PHY, down', OWN_PHY_DOWN, '0x2', 'eth1', 'lan1 lan2 lan3', 'qca8k'),
+    ('switchless', SWITCHLESS, '0x1', '', '', 'qca8k'),
 ]
 
 
-def build(root, board):
+def build(root, board, driver):
     """Write the fake /sys/class/net for one board."""
     net = root / 'sys/class/net'
     net.mkdir(parents=True)
@@ -70,17 +79,17 @@ def build(root, board):
             # A user port is an upper of its conduit and has a switch id.
             (u / 'phys_switch_id').write_text('1a2b3c4d5e6f\n')
             (u / 'device').mkdir(exist_ok=True)
-            drv = root / 'devices' / 'qca8k'
+            drv = root / 'devices' / driver
             drv.mkdir(exist_ok=True)
             os.symlink(os.path.relpath(drv, u / 'device'), u / 'device' / 'driver')
             (d / ('upper_' + p)).touch()
 
 
 failures = []
-for name, board, mask, conduit, ports in cases:
+for name, board, mask, conduit, ports, driver in cases:
     with tempfile.TemporaryDirectory(prefix='dsa-fw-mask-') as directory:
         root = Path(directory)
-        build(root, board)
+        build(root, board, driver)
         # set -e, as nss-dwmac-up sources these: a helper that trips it fails here.
         script = 'set -e\n' + source.replace('/sys/class/net', str(root / 'sys/class/net')) + '''
 nss_dsa_fw_mask
@@ -101,7 +110,7 @@ echo "tagger=$(nss_dsa_tagger "${NSS_CONDUIT:-none}" || echo -)"
         got = {k: out.get(k, '<missing>') for k in want}
         # ports= and the tagger only mean anything when there is a switch.
         if conduit:
-            want['driver'], want['tagger'] = 'qca8k', 'qca-8021q'
+            want['driver'], want['tagger'] = driver, TAGGER[driver]
             got['driver'], got['tagger'] = out.get('driver'), out.get('tagger')
         if r.returncode != 0 or got != want:
             failures.append('%-32s rc=%d want %s got %s%s' % (

@@ -1,5 +1,5 @@
 # Pick the topology for the ipq50xx NSS plane. A DSA switch with a tag_8021q
-# tagger (qca8k, rtl8365mb, an8855) means C-3PO
+# tagger (qca8k, rtl8365mb, an8855, yt921x) means C-3PO
 # (topology 'dsa': the driver and the ports stay, nothing below applies).
 # Otherwise migrate the network config from the DSA ports to the VLAN-trunk
 # topology: the switch fabric splits the front ports into VLANs (VTU
@@ -321,20 +321,21 @@ nss_dwmac_board_defaults() {
 
 [ -n "$(uci -q get nss.general.topology)" ] && exit 0
 
-# C-3PO: a board whose switch is driven by qca8k, rtl8365mb or an8855 gets the dsa
-# topology - the tag_8021q tagger keeps the driver and the ports, and everything the
-# trunk table below carries (VTU, cpu_port, ports, wake_phys, which GMAC
-# is the trunk, fw_mask) is read off the board at every boot instead (see
-# nss_dsa_* in /lib/nss/functions.sh, and nss-dwmac-probe). There is
-# nothing to migrate: the network config stays on the DSA ports exactly
-# as netifd generated it. The switch drivers have probed by now (qca8k and
-# the AN8855 MFD are built in, rtl8365mb autoloads at 42), so their device
-# lists are the whole test.
+# C-3PO: a board whose switch is driven by qca8k, rtl8365mb, an8855 or
+# yt921x gets the dsa topology - the tag_8021q tagger keeps the driver and
+# the ports, and everything the trunk table below carries (VTU, cpu_port,
+# ports, wake_phys, which GMAC is the trunk, fw_mask) is read off the board
+# at every boot instead (see nss_dsa_* in /lib/nss/functions.sh, and
+# nss-dwmac-probe). There is nothing to migrate: the network config stays
+# on the DSA ports exactly as netifd generated it. The switch drivers have
+# probed by now (qca8k, the AN8855 MFD and yt921x are built in, rtl8365mb
+# autoloads at 42), so their device lists are the whole test.
 c3po_switch_bound() {
 	local d
 	for d in /sys/bus/mdio_bus/drivers/qca8k/*mdio* \
 		 /sys/bus/mdio_bus/drivers/rtl8365mb-mdio/*mdio* \
-		 /sys/bus/mdio_bus/drivers/an8855/*mdio*; do
+		 /sys/bus/mdio_bus/drivers/an8855/*mdio* \
+		 /sys/bus/mdio_bus/drivers/yt921x/*mdio*; do
 		[ -e "$d" ] && return 0
 	done
 	return 1
@@ -363,8 +364,9 @@ if c3po_switch_bound; then
 	fi
 	[ -n "$(uci -q get nss.general.fw_logbuf)" ] || uci set nss.general.fw_logbuf='256'
 	# board.d may split the DSA ports across both CPU links: the Redmi AX5400,
-	# the Cudy P5, the CMCC PZ-L8 and the CR880x put lan1-3 on eth1 and the WAN
-	# port on eth0. That split is kept exactly as board.d and netifd made it.
+	# the Cudy P5, the CMCC PZ-L8, the CR880x and the CR8816 put lan1-3 on eth1
+	# and the WAN port on eth0. That split is kept exactly as board.d and
+	# netifd made it.
 	# nss_dsa_fw_mask() arms every GMAC that DSA gave user ports, so both
 	# conduits reach the firmware, and tag_8021q hands a port's VLAN to its own
 	# CPU port alone, so neither link carries the other's flood.

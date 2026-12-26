@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * Xiaomi CR8816 (China Unicom M79 Ver.B, Motorcomm YT9215S switch)
+ *
+ * Hardware verified directly from live CR8816 + factory firmware dump:
+ *   - SoC: IPQ5018 + QCN6122 (AX3000), 256 MiB DDR3, 128 MiB SPI-NAND
+ *   - NAND: GigaDevice SPI-NAND, 2048 + 128 bytes per page; the QPIC
+ *     driver picks 8-bit ECC per 512 bytes from the OOB size
+ *   - Partition table: SMEM (works with both stock 21-part and merged 117.5M MIBIB)
+ *   - Switch: YT9215S @ MDIO1 0x1d, reset GPIO 39, two CPU ports:
+ *     port 8 = 2500base-x -> gmac1, port 4 = internal PHY 4 <-> IPQ5018
+ *     GE PHY (MDIO0 0x7) -> gmac0 (confirmed on the unit, see ethernet-port@4)
+ *   - Switch ports: 0=lan1, 1=lan2, 2=lan3, 3=wan (verified via live port_map/swconfig)
+ *   - UART: GPIO 20/21 (blsp0_uart0)
+ *   - QCN6122 reset GPIO 18 (boot-args: 0x2 4 2 18 0 0)
+ *   - LEDs: GPIO 24 (blue:status), 25 (red:status), 26 (blue:wan), 27 (red:wan)
+ *   - Buttons: reset=GPIO 38, mesh/wps=GPIO 28
+ *   - Wi-Fi BDFs: factory bdwlan.b23 (IPQ5018) / bdwlan.b60 (QCN6122)
+ */
+
+/dts-v1/;
+
+#include "ipq5018-cr880x.dtsi"
+
+/ {
+	model = "Xiaomi CR8816 (M79, YT9215S)";
+	compatible = "xiaomi,cr8816", "qcom,ipq5018";
+
+	aliases {
+		/*
+		 * gmac1's ART+0x6, not gmac0's ART+0x0 as on the CR8806: it is
+		 * the base the radios' MACs in ART count up from (5 GHz +1,
+		 * 2.4 GHz +2).
+		 */
+		label-mac-device = &gmac1;
+	};
+
+	keys {
+		reset-button {
+			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+		};
+
+		mesh-button {
+			label = "wps";
+			gpios = <&tlmm 28 GPIO_ACTIVE_LOW>;
+		};
+	};
+};
+
+/*
+ * The second LED of each pair is red on this board; the node labels come
+ * from ipq5018-cr880x.dtsi, where it is yellow.
+ */
+&led_system_blue {
+	gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+	color = <LED_COLOR_ID_BLUE>;
+	function = LED_FUNCTION_STATUS;
+};
+
+&led_system_yellow {
+	gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>;
+	color = <LED_COLOR_ID_RED>;
+	function = LED_FUNCTION_STATUS;
+};
+
+&led_internet_blue {
+	gpios = <&tlmm 26 GPIO_ACTIVE_HIGH>;
+	color = <LED_COLOR_ID_BLUE>;
+	function = LED_FUNCTION_WAN;
+};
+
+&led_internet_yellow {
+	gpios = <&tlmm 27 GPIO_ACTIVE_HIGH>;
+	color = <LED_COLOR_ID_RED>;
+	function = LED_FUNCTION_WAN;
+};
+
+&led_pins {
+	pins = "gpio24", "gpio25", "gpio26", "gpio27";
+};
+
+&button_pins {
+	pins = "gpio28", "gpio38";
+};
+
+&serial_0_pins {
+	pins = "gpio20", "gpio21";
+	function = "blsp0_uart0";
+};
+
+/*
+ * No nand-ecc-strength or nand-ecc-step-size here, as in
+ * ipq5018-cr880x.dtsi: with no nandeccbits= from U-Boot either, the QPIC
+ * driver picks the ECC from the OOB size. This SPI-NAND has 128 bytes of
+ * OOB per 2048-byte page, which gives 8-bit ECC per 512 bytes: the same as
+ * before, when the dtsi fixed it. A unit running a build from before
+ * that change reads the factory-written partitions (ART, bdata) with
+ * ecc_strength=8, ecc_step_size=512 and no ECC failures.
+ *
+ * qcom,smem-part takes the partition table from SMEM, so both the stock
+ * MIBIB and the merged 117.5 MiB rootfs layout get their real offsets.
+ */
+&qpic_nand {
+	nand@0 {
+		partitions {
+			compatible = "qcom,smem-part";
+
+			partition-art {
+				label = "0:art";
+				read-only;
+
+				nvmem-layout {
+					compatible = "fixed-layout";
+					#address-cells = <1>;
+					#size-cells = <1>;
+
+					/*
+					 * Factory WAN MAC (ART+0x0, U-Boot ethaddr):
+					 * gmac0 (from ipq5018-cr880x.dtsi) and wan
+					 */
+					macaddr_art_0: mac-address@0 {
+						compatible = "mac-base";
+						reg = <0x0 0x6>;
+						#nvmem-cell-cells = <1>;
+					};
+
+					/*
+					 * Factory LAN MAC (ART+0x6, U-Boot eth1addr):
+					 * gmac1 (from ipq5018-cr880x.dtsi)
+					 */
+					macaddr_art_6: mac-address@6 {
+						compatible = "mac-base";
+						reg = <0x6 0x6>;
+						#nvmem-cell-cells = <1>;
+					};
+				};
+			};
+		};
+	};
+};
+
+/*
+ * Two CPU links into the YT9215S: gmac1 runs 2500base-x to port 8, gmac0
+ * reaches port 4 through the SoC's internal GE PHY. gmac0, its MAC
+ * (ART+0x0) and the GE PHY's short-cable DAC preset come from
+ * ipq5018-cr880x.dtsi, as on the CR8806.
+ *
+ * 2500base-x to the switch: 50 MHz UNIPHY reference, as on the AX6000.
+ */
+&uniphy0 {
+	assigned-clock-rates = <UNIPHY_REFCLK_50MHZ>;
+};
+
+&gmac1 {
+	phy-mode = "2500base-x";
+
+	fixed-link {
+		speed = <2500>;
+		full-duplex;
+		pause;
+	};
+};
+
+&mdio1 {
+	reset-gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
+	reset-delay-us = <10000>;
+	reset-post-delay-us = <50000>;
+
+	/delete-node/ ethernet-switch@17;
+	/delete-node/ ethernet-phy@0;
+	/delete-node/ ethernet-phy@1;
+	/delete-node/ ethernet-phy@2;
+	/delete-node/ ethernet-phy@3;
+	/delete-node/ ethernet-phy@4;
+
+	switch0: ethernet-switch@1d {
+		compatible = "motorcomm,yt9215";
+		reg = <0x1d>;
+
+		mdio {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			yt_phy0: ethernet-phy@0 {
+				reg = <0>;
+			};
+
+			yt_phy1: ethernet-phy@1 {
+				reg = <1>;
+			};
+
+			yt_phy2: ethernet-phy@2 {
+				reg = <2>;
+			};
+
+			yt_phy3: ethernet-phy@3 {
+				reg = <3>;
+			};
+
+			/* No front port: faces the IPQ5018 GE PHY */
+			yt_phy4: ethernet-phy@4 {
+				reg = <4>;
+			};
+		};
+
+		ethernet-ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			ethernet-port@0 {
+				reg = <0>;
+				label = "lan1";
+				phy-handle = <&yt_phy0>;
+				phy-mode = "internal";
+			};
+
+			ethernet-port@1 {
+				reg = <1>;
+				label = "lan2";
+				phy-handle = <&yt_phy1>;
+				phy-mode = "internal";
+			};
+
+			ethernet-port@2 {
+				reg = <2>;
+				label = "lan3";
+				phy-handle = <&yt_phy2>;
+				phy-mode = "internal";
+			};
+
+			ethernet-port@3 {
+				reg = <3>;
+				label = "wan";
+				phy-handle = <&yt_phy3>;
+				phy-mode = "internal";
+
+				nvmem-cells = <&macaddr_art_0 0>;
+				nvmem-cell-names = "mac-address";
+			};
+
+			/*
+			 * The second CPU port: switch PHY 4 faces the SoC's internal
+			 * GE PHY (MDIO0 address 7), two PHYs back to back with no MAC
+			 * between them, and gmac0 (eth0) behind it, as port 5 does on
+			 * the QCA8337 of the other CR880x boards. board.d puts the wan
+			 * port on this conduit and leaves the lan ports on port 8
+			 * (eth1), so a routed flow crosses one conduit per direction
+			 * instead of the same one twice.
+			 *
+			 * That PHY 4 is the GE PHY's partner was first inferred: it is
+			 * the one internal PHY without a front port, and the stock
+			 * firmware runs GMAC0 on the GE PHY (dp1, PHY 7, link polled)
+			 * with phy_dac 0x10 0x10: the MDAC/EDAC values that
+			 * qcom,dac-preset-short-cable sets, which the PHY driver
+			 * means for a PHY-to-PHY link only. It is confirmed on the
+			 * unit: the link comes up at 1 Gbit/s and wan runs over eth0.
+			 *
+			 * The yt921x driver takes only phy-mode "internal" on a port
+			 * with an internal PHY. As on the CR880x, the link has to be
+			 * opened at probe time (a generic pending kernel patch), or the
+			 * switch PHY negotiates against a GE PHY nobody has started.
+			 */
+			ethernet-port@4 {
+				reg = <4>;
+				phy-handle = <&yt_phy4>;
+				phy-mode = "internal";
+				ethernet = <&gmac0>;
+			};
+
+			/*
+			 * The first CPU port: 2500base-x to gmac1 (eth1), the lan
+			 * ports' conduit and the default one of every user port.
+			 */
+			ethernet-port@8 {
+				reg = <8>;
+				phy-mode = "2500base-x";
+				ethernet = <&gmac1>;
+
+				fixed-link {
+					speed = <2500>;
+					full-duplex;
+					pause;
+				};
+			};
+		};
+	};
+};
+
+&q6v5_wcss {
+	/* QCN6122 on PCIe1, user PD 2, reset on GPIO 18 */
+	boot-args = </*       type:	*/ 0x2 /* PCIE1	*/
+		     /*     length:	*/ 4
+		     /*     UPD ID:	*/ 2
+		     /* reset GPIO:	*/ 18
+		     /*   reserved:	*/ 0 0>;
+};
+
+&wifi {
+	qcom,ath11k-calibration-variant = "Xiaomi-CR8816";
+};
+
+&wifi1 {
+	qcom,ath11k-calibration-variant = "Xiaomi-CR8816";
+};

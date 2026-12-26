@@ -1,0 +1,66 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: tag_yt921x_8021q: survive a port leaving its bridge
+
+yt921x_8021q_xmit() takes the bridge of a frame with offload_fwd_mark
+from dp->bridge and hands it to br_vlan_enabled() unchecked, as
+qca_8021q_xmit() and an8855_8021q_xmit() did before 785 and 0959g. A
+frame can carry the mark for a port that is in no bridge: the bridge
+queued it and dsa_port_bridge_destroy() cleared dp->bridge before it got
+here, or it came in on a port that was leaving its bridge and was routed
+to another port of the switch. br_vlan_enabled(NULL) then oopses in
+softirq; with qca-8021q that was seen on a Redmi AX5400 at "ifdown -a",
+about one time in three.
+
+Read dp->bridge once and drop a marked frame whose port is in no bridge.
+dsa_port_bridge_destroy() already waits for the readers before it frees
+the bridge (785).
+
+Not reproduced on a YT9215 board: with this check switched off in a
+test build, a CR8816 went through 220 moves of lan3 out of a bridge and
+back under a flood of frames into that port, and ten "ifdown -a",
+without an oops. The change follows the qca-8021q and an8855-8021q
+ones.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+"ifdown -a" and "ifup -a" three times while pinging a host on lan3
+and over lan3.35 at 100 packets/s: no oops, everything came back up.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -61,19 +61,29 @@ static struct sk_buff *yt921x_8021q_xmit
+ 					 struct net_device *netdev)
+ {
+ 	struct dsa_port *dp = dsa_user_to_port(netdev);
++	/* dsa_port_bridge_destroy() clears dp->bridge while frames are still
++	 * on their way here, so look at it once.
++	 */
++	const struct dsa_bridge *bridge = READ_ONCE(dp->bridge);
+ 	u16 queue_mapping = skb_get_queue_mapping(skb);
+ 	u16 tx_vid = dsa_tag_8021q_standalone_vid(dp);
+ 	u8 pcp;
+ 
+ 	if (skb->offload_fwd_mark) {
+-		unsigned int bridge_num = dsa_port_bridge_num_get(dp);
+-		struct net_device *br = dsa_port_bridge_dev_get(dp);
++		/* The frame was marked for a bridge the port is not in: the
++		 * bridge queued it and the port left before it got here, or
++		 * it came in on a port that was leaving its bridge and was
++		 * routed to this one. There is no bridge VLAN to send it in;
++		 * dsa_user_xmit() frees what we do not return.
++		 */
++		if (unlikely(!bridge))
++			return NULL;
+ 
+ 		/* A VLAN-aware bridge carries its own VID. */
+-		if (br_vlan_enabled(br))
++		if (br_vlan_enabled(bridge->dev))
+ 			return skb;
+ 
+-		tx_vid = dsa_tag_8021q_bridge_vid(bridge_num);
++		tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
+ 	}
+ 
+ 	if (yt921x_8021q_upper_tagged(skb, netdev))

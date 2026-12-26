@@ -129,7 +129,7 @@ picks its own memory profile when a radio probes, from the RAM size (see
 | group | boards | memory profile |
 |---|---|---|
 | `std` | 512 MB and 1 GB boards (the release notes list them) | ath11k 512M or 1G by the RAM size (picked at boot), NSS medium |
-| `256m` | Cudy P5 (also the U-Boot mod layout), H3C Magic NX30, H3C Magic RC3000 v1, v2 and v3, Mercusys MR80X v2, Ruijie RG-MA3063, TP-Link Archer Air R5 v1, TP-Link Archer AX53 v2, TP-Link Archer AX58 v2, TP-Link EX511 v2, Xiaomi CR8806 (also CR8808, CR8809, Redmi AX3000), Xiaomi Redmi AX3000 (single rootfs layout), Xiaomi Mi Router AX3000T v2 | ath11k 256M (picked at boot), NSS low |
+| `256m` | Cudy P5 (also the U-Boot mod layout), H3C Magic NX30, H3C Magic RC3000 v1, v2 and v3, Mercusys MR80X v2, Ruijie RG-MA3063, TP-Link Archer Air R5 v1, TP-Link Archer AX53 v2, TP-Link Archer AX58 v2, TP-Link EX511 v2, Xiaomi CR8806 (also CR8808, CR8809, Redmi AX3000), Xiaomi CR8816, Xiaomi Redmi AX3000 (single rootfs layout), Xiaomi Mi Router AX3000T v2 | ath11k 256M (picked at boot), NSS low |
 
 The exact configuration of each group is in `.github/ci/ipq50xx/` (`common.config`
 + `<group>.config` + `kmods-extra.config`) and, for a given release, in the
@@ -368,7 +368,7 @@ A plain reboot is stock OpenWrt on the host stack. The `nss` service
 1. **Makes the CPU port speak plain 802.1Q.** On the `dsa` topology (the
    default, see *Topology*) the switch keeps its DSA driver and the service
    switches the conduit's tag protocol to the switch's tag_8021q tagger
-   (`qca-8021q`, `rtl8365mb-8021q`, `an8855-8021q`). On the trunk topology `qca8k` has done
+   (`qca-8021q`, `rtl8365mb-8021q`, `an8855-8021q`, `yt921x-8021q`). On the trunk topology `qca8k` has done
    the hard bring-up (SerDes, clocks, uniphy) at boot; the service unbinds it
    and loads `qca8337-nss` with the VTU map from `nss.general.vtu`.
 2. Loads `qca-dwmac-nss` and `qca-nss-drv`. Both are inert at this point:
@@ -419,7 +419,8 @@ the switch driver bound and the ports as they are on a stock image -
 PPPoE ISP) as the WAN device. The service
 switches the conduit's tag protocol to the switch's tag_8021q tagger before
 netifd runs - `qca-8021q` for `qca8k` (QCA8337), `rtl8365mb-8021q` for
-`rtl8365mb` (RTL8367S), `an8855-8021q` for the Airoha AN8855 - so the switch
+`rtl8365mb` (RTL8367S), `an8855-8021q` for the Airoha AN8855,
+`yt921x-8021q` for `yt921x` (Motorcomm YT9215S) - so the switch
 talks to the CPU in plain 802.1Q, which the firmware parses, and after the
 arm `qca-dsa-nss` gives every port, bridge, VLAN of a VLAN-aware bridge and
 802.1Q upper of a port a firmware VLAN interface so ECM can write rules for
@@ -434,6 +435,23 @@ standalone port keeps its own VID and is not affected. Avoid loops through
 bridged AN8855 ports: STP still runs, but it cannot tell which port a BPDU
 came in on.
 
+On the YT9215S, frames to the link-local addresses take another road: a
+rule per port sends them to the CPU in the port's own VLAN, so LACP, 802.1X
+and LLDP frames arrive with the port they came in on, bridged or not, and
+are not flooded. STP BPDUs do not arrive at all in `yt921x-8021q` mode -
+the switch drops frames to `01:80:c2:00:00:00` on ingress (measured on the
+CR8816; with the Motorcomm tag they arrive) - so STP cannot see a loop
+through these ports.
+
+A bond or team over YT9215S ports is not offloaded in `yt921x-8021q` mode:
+the switch would pick the member by its hash also for what the host sends
+on one member, LACPDUs included. The members stay standalone ports and the
+kernel does the LAG. LACP negotiates and a member can fail and return
+(measured on the CR8816, about 0.8 Gbit/s for one flow between the bond and
+`lan3`), but what goes through the LAG takes the host CPU and is not
+accelerated by the firmware. With the Motorcomm tag the switch offloads the
+LAG. The tagger cannot change while a port is in a LAG.
+
 Also on the AN8855 in this mode:
 
 - A bridge-wide `vlan_filtering` change is one switch transaction, undone as
@@ -447,7 +465,7 @@ Also on the AN8855 in this mode:
 - Unknown unicast, multicast and broadcast floods include the CPU port, so the
   host sees flooded traffic of every port.
 
-On all three switches, an ordinary frame that a port of a bridge sends to the
+On all four switches, an ordinary frame that a port of a bridge sends to the
 CPU also arrives in the bridge's VLAN, and the bridge files it under the first
 of its ports that forwards. Unicast does not suffer, since the switch forwards
 between its own ports by its own FDB, but IGMP/MLD snooping does: a membership
@@ -457,7 +475,7 @@ included, [#48](https://github.com/kuncy7/openwrt-nss-edma/issues/48)). Leave
 `igmp_snooping` off on bridges over switch ports, as OpenWrt does by default;
 multicast is then flooded to every port of the bridge.
 
-A board whose switch is driven by `qca8k`, `rtl8365mb` or `an8855` gets the
+A board whose switch is driven by `qca8k`, `rtl8365mb`, `an8855` or `yt921x` gets the
 `dsa` topology on first boot, and **nothing about the wiring is configured**: the
 switch stays with its driver, so ports, CPU port and VLANs are the kernel's,
 and the rest is read off the board at every boot - the GMACs from the nodes
@@ -470,18 +488,22 @@ configured.
 `nss-dwmac-probe` prints that view; `trunk`, `trunk_if`, `extra_ports` and
 `fw_mask` in uci still override it if a board needs that. First boot changes
 nothing about the wiring either: a board table that splits the DSA ports
-across both CPU links (the Redmi AX5400, the Cudy P5, the CMCC PZ-L8 and the
-CR880x put `lan1`-`lan3` on `eth1` and `wan` on `eth0`) is kept exactly as
-`board.d` and netifd made it, and both links carry firmware traffic -
-`fw_mask` derives `0x3`, and `tag_8021q` hands a port's VLAN to its own CPU
-port alone, so neither link floods into the other.
+across both CPU links (the Redmi AX5400, the Cudy P5, the CMCC PZ-L8, the
+CR880x and the CR8816 put `lan1`-`lan3` on `eth1` and `wan` on `eth0`) is
+kept exactly as `board.d` and netifd made it, and both links carry firmware
+traffic - `fw_mask` derives `0x3`, and `tag_8021q` hands a port's VLAN to its
+own CPU port alone, so neither link floods into the other. On the CR8816 the
+split needs `yt921x-8021q`: the Motorcomm tag (`yt921x`, with the NSS plane
+off) works on one CPU port only, so there every port stays on `eth1` and
+moving one to `eth0` is refused.
 
 Builds before 10 November 2026 consolidated such a split on first boot: every
-port was moved onto the link carrying most of them (`wan` to `eth1` on these
-four boards), because the plane armed one conduit only and a port on the other
-link stayed on the host path. A board first set up by one of those builds
-still has that move in `/etc/config/network`, and first boot does not run
-again on its own - undo it by hand to get the split back:
+port was moved onto the link carrying most of them (`wan` to `eth1` on the
+four boards that had the split then), because the plane armed one conduit
+only and a port on the other link stayed on the host path. A board first set
+up by one of those builds still has that move in `/etc/config/network`, and
+first boot does not run again on its own - undo it by hand to get the split
+back:
 
 ```
 uci show network | grep "name='wan'"       # the section the script wrote
@@ -503,10 +525,10 @@ TP-Link Archer AX55 v1 (RTL8367S), with nothing in uci but the defaults and
 asks for `qcom,ath11k-fw-memory-mode = <1>` (the AX55, the Xiaomi AX6000 and
 others): wifili runs in that mode - measured on the AX55 and on two AX6000s -
 and the service only logs a warning; `nss.general.wifi_offload=0` keeps the
-radios on the host. Not yet: switches other than these three.
+radios on the host. Not yet: switches other than these four.
 
 **VLAN-aware bridges** (`bridge-vlan` sections, `vlan_filtering`) work on
-all three taggers: the bridge's VLANs go into the switch as they are, PVID and
+all four taggers: the bridge's VLANs go into the switch as they are, PVID and
 untagged included, the CPU port is a tagged member of each, and the tagger
 hands a frame in one of them to the bridge by its VID (which of the bridge's
 ports it came from is not known - the same imprecise receive as for a
@@ -520,6 +542,12 @@ go into the switch when the bridge has `vlan_filtering` turned on, which is
 refused if one of them is taken by then, and leave it when it is turned off.
 On the AN8855, a port of a VLAN-unaware bridge forwards tagged frames
 between the bridge's ports as they are, as `mt7530` does.
+
+On the YT9215S (`yt921x-8021q`), a port of a VLAN-unaware bridge drops
+tagged frames that are not an 802.1Q upper's, and the ports of one bridge
+must share one conduit: on the CR8816 `wan` has to go back to `eth1`
+before it can join `br-lan` (as the member of VLAN 2 below, say), or the
+join is refused with "the ports of a bridge must share one conduit".
 
 Flows through such a bridge are accelerated like the rest. `qca-dsa-nss`
 gives each VLAN of the bridge a firmware VLAN interface on the conduit (the

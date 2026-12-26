@@ -355,11 +355,11 @@ json_cleanup() { :; }
     assert not [k for k in r if k.startswith('network.wan')], ('ex511 no wan', 'wan reappeared')
 
     # With the switch driver bound the dsa topology is picked and the trunk
-    # table never runs. On the AX5400, the Cudy P5, the CMCC PZ-L8 and the
-    # CR880x board.d splits the ports across both CPU links - lan1-3 on eth1,
-    # wan on eth0 - and the split is kept: the plane arms every GMAC DSA gave
-    # user ports, so both conduits reach the firmware. Nothing about the
-    # network config is touched.
+    # table never runs. On the AX5400, the Cudy P5, the CMCC PZ-L8, the CR880x
+    # and the CR8816 board.d splits the ports across both CPU links - lan1-3
+    # on eth1, wan on eth0 - and the split is kept: the plane arms every GMAC
+    # DSA gave user ports, so both conduits reach the firmware. Nothing about
+    # the network config is touched.
     #
     # A fresh flash first, as it really is: board.d's split sits in
     # /etc/board.json and /etc/config/network has no device section for any
@@ -456,6 +456,38 @@ json_cleanup() { :; }
     assert not [k for k in r if k.endswith('.conduit')], ('ax3000t-v2 an8855 dsa', 'a conduit appeared')
     (an8855 / '90000.mdio-1:01').unlink()
     an8855.rmdir()
+
+    # A Motorcomm YT9215S (Xiaomi CR8816): the switch binds on the MDIO bus
+    # as 'yt921x', and that alone picks the dsa topology. It has the CR8806's
+    # two CPU links - port 8 to gmac1 (eth1) at 2500base-x, port 4 through
+    # the GE PHY to gmac0 (eth0) - and board.d's split in /etc/board.json:
+    # lan1-3 on eth1, wan on eth0. A fresh flash keeps that split exactly as
+    # the CR8806 does: no conduit is written, no section is added, and
+    # nothing of the trunk table (fw_mask, trunk, VTU) is set, so the plane
+    # derives fw_mask 0x3 from the two conduits at boot.
+    yt921x = tmp / 'mdio' / 'yt921x'
+    yt921x.mkdir()
+    (yt921x / '90000.mdio-1:1d').touch()
+    cr8816_split = {'model': {'id': 'xiaomi,cr8816'}, 'network_device': {
+        'lan1': {'conduit': 'eth1'}, 'lan2': {'conduit': 'eth1'},
+        'lan3': {'conduit': 'eth1'}, 'wan': {'conduit': 'eth0'}}}
+    r = run_dsa_both('xiaomi,cr8816', fresh, cr8816_split)
+    assert r == dict(fresh, **{'nss.general.topology': 'dsa', 'nss.general.enabled': '1',
+                               'nss.general.wifi_offload': '1',
+                               'nss.general.fw_logbuf': '256'}), ('cr8816 yt921x dsa fresh', r)
+    assert run_dsa('xiaomi,cr8816', r, cr8816_split) == r, 'cr8816 second run must change nothing'
+    # The split set by LuCI as uci sections stays put too.
+    r = run_dsa('xiaomi,cr8816', ra74)
+    check(r, {'nss.general.topology': 'dsa', 'network.cfg2.name': 'wan',
+              'network.cfg2.conduit': 'eth0', 'network.cfg1.conduit': 'eth1',
+              'network.cfg4.conduit': 'eth1', 'network.cfg5.conduit': 'eth1',
+              'network.wan.device': 'wan', 'network.@device[0].ports': 'lan1 lan2 lan3'},
+          'cr8816 yt921x dsa sections')
+    for key in ('nss.general.vtu', 'nss.general.trunk', 'nss.general.switch_args',
+                'nss.general.fw_mask'):
+        assert key not in r, ('cr8816 yt921x dsa', key, r[key])
+    (yt921x / '90000.mdio-1:1d').unlink()
+    yt921x.rmdir()
     (tmp / 'mdio' / 'qca8k.off').rename(tmp / 'mdio' / 'qca8k')
 
 print('PASS: RA74 and Cudy P5 dual link, rerun, Wi-Fi choice kept, tagged WAN, '
@@ -464,4 +496,5 @@ print('PASS: RA74 and Cudy P5 dual link, rerun, Wi-Fi choice kept, tagged WAN, '
       'EX511 headerless switch, dsa conduits left alone (AX5400 and CR8806 fresh '
       'from board.json, existing wan section, uci override, LuCI sections, B3000, '
       'even split), '
-      'Wi-Fi offload on with firmware memory mode 1, AN8855 picks dsa')
+      'Wi-Fi offload on with firmware memory mode 1, AN8855 and YT9215S pick dsa '
+      '(CR8816 split across both conduits kept)')

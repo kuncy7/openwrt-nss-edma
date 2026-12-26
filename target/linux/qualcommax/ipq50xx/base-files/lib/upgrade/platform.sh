@@ -604,6 +604,7 @@ platform_do_upgrade() {
 		nand_do_upgrade "$1"
 		;;
 	xiaomi,cr8806|\
+	xiaomi,cr8816|\
 	xiaomi,ra80)
 		# Keep the stock dual-boot layout: upgrade the slot we are
 		# running from and leave the other slot untouched.

@@ -322,6 +322,24 @@ define Device/xiaomi_cr8806
 endef
 TARGET_DEVICES += xiaomi_cr8806
 
+define Device/xiaomi_cr8816
+	$(call Device/FitImage)
+	$(call Device/UbiFit)
+	DEVICE_VENDOR := Xiaomi
+	DEVICE_MODEL := CR8816
+	DEVICE_VARIANT := M79 YT9215S
+	DEVICE_DTS := ipq5018-cr8816
+	DEVICE_DTS_CONFIG := config@mp03.3
+	SOC := ipq5018
+	BLOCKSIZE := 128k
+	PAGESIZE := 2048
+	NAND_SIZE := 128m
+	DEVICE_PACKAGES := \
+		ath11k-firmware-ipq5018-qcn6122 \
+		ipq-wifi-xiaomi_cr8816
+endef
+TARGET_DEVICES += xiaomi_cr8816
+
 define Device/xiaomi_ra80
 	$(call Device/FitImage)
 	$(call Device/UbiFit)

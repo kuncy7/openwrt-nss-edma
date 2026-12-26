@@ -50,6 +50,22 @@ yuncore,ax830|\
 yuncore,ax850)
 	ubootenv_add_mtd "0:APPSBLENV" "0x0" "0x10000" "0x10000"
 	;;
+xiaomi,cr8816)
+	# Xiaomi's U-Boot keeps a 64 KiB environment, as on the CR8806; the
+	# web-failsafe U-Boot some units run instead a 256 KiB one. Take
+	# 256 KiB only if the environment reads with a valid CRC at that
+	# size, and Xiaomi's 64 KiB otherwise, also if fw_printenv fails.
+	size=0x10000
+	idx="$(find_mtd_index 0:appsblenv)"
+	if [ -n "$idx" ]; then
+		echo "/dev/mtd$idx 0x0 0x40000 0x20000" > /tmp/fw_env.cr8816
+		err="$(fw_printenv -c /tmp/fw_env.cr8816 2>&1 >/dev/null)" &&
+			! echo "$err" | grep -q "Bad CRC" && size=0x40000
+		rm -f /tmp/fw_env.cr8816
+	fi
+	ubootenv_add_mtd "0:appsblenv" "0x0" "$size" "0x20000"
+	ubootenv_add_sys_mtd "bdata" "0x0" "0x10000" "0x20000"
+	;;
 xiaomi,cr8806|\
 xiaomi,ra80|\
 xiaomi,redmi-ax3000-ubootmod)

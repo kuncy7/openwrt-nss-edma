@@ -1,0 +1,54 @@
+From: Dominic Moffat <dom@illysky.com>
+Date: Sat, 26 Dec 2026 19:10:00 +0000
+Subject: [PATCH] ath11k: nss: fix inverted block_mesh_forwarding
+
+ath11k_nss_mesh_config_update() set nss_msg->block_mesh_forwarding to
+vif->bss_conf.nss_offld_mesh_forward_enabled, i.e. block = enabled. The
+create path (ath11k_nss_mesh_alloc_register) sends block = 0 with
+forwarding on, and qca-nss-drv's exports/nss_wifi_mesh.h documents the
+field as "If enabled, blocks packet forwarding"; so the update path has
+the polarity inverted - enabling mesh forwarding tells the firmware to
+block it. nss->mesh_forward_enabled is only written, never read, so
+nothing on the host compensates.
+
+Effect: whenever HWMP routes a node via an intermediate mesh node, that
+intermediate node silently declines to relay. The mesh path resolves but
+never becomes active and unicast through it black-holes.
+
+Negate the assignment.
+
+Tested on TP-Link Deco X55 v1 (IPQ5018 + QCN6122), three-node 802.11s
+mesh, forcing a held two-hop path A -> B -> gateway and measuring at the
+intermediate node B:
+
+  block=1 (before): B received 92 echo-requests, forwarded 1;
+                    A -> router black-holed (0 replies).
+  block=0 (after):  B forwards; A -> router and -> internet 0% loss.
+
+With mesh_fwding '0' and the fix the driver logs
+"forward_enabled=0 -> block_mesh_forwarding=1" and the node still passes
+its own traffic (0% loss to the router), confirming the field gates only
+the relaying of other nodes' frames, not a node's own or proxied-client
+traffic.
+
+Signed-off-by: Dominic Moffat <dom@illysky.com>
+---
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -2007,8 +2007,15 @@
+ 	}
+ 
+ 	if (changed & BSS_CHANGED_NSS_MESH_FWD_ENABLED) {
++		/* block_mesh_forwarding is the INVERSE of forwarding-enabled: the
++		 * create path sets mesh_forward_enabled=true with block=0. This
++		 * update line set block = forward_enabled (same value as the local
++		 * flag), blocking forwarding exactly when it should be on, so 2-hop
++		 * unicast relaying never works (the mpath stays non-ACTIVE and the
++		 * middle node drops the frames). Negate it.
++		 */
+ 		nss_msg->block_mesh_forwarding =
+-			vif->bss_conf.nss_offld_mesh_forward_enabled;
++			!vif->bss_conf.nss_offld_mesh_forward_enabled;
+ 		nss->mesh_forward_enabled =
+ 			vif->bss_conf.nss_offld_mesh_forward_enabled;
+ 		nss_msg->config_flags |= NSS_WIFI_MESH_CONFIG_FLAG_BLOCK_MESH_FWD_VALID;

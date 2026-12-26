@@ -1,0 +1,160 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: give a tag_8021q VLAN only to the port's
+ own CPU port
+
+yt921x_dsa_tag_8021q_vlan_add() goes through yt921x_vlan_add(), which
+makes every CPU port of the switch a tagged member of the VLAN, as
+tag_yt921x mode wants for bridge VLANs. With 784, tag_8021q itself asks
+for the CPU port a VID needs - the user port's own one - with a call of
+its own, so under yt921x-8021q every CPU port ended up in every
+tag_8021q VLAN regardless, and the flooding cost that 784 measured on a
+QCA8337 with two conduits would come back on a YT921x with two.
+
+Program only the port the call is for. yt921x_8021q_bridge_join(), which
+keeps a bridged port in its standalone VLAN for the frames the host sends
+on the port itself, puts that port's own CPU port back in, not all of
+them. tag_yt921x mode is unchanged.
+
+The VLAN table entry is rewritten whole (read, change, write both
+words) by one helper, yt921x_8021q_vlan_rmw(), which the later patches
+use for every VLAN this mode installs.
+
+On a board with two CPU ports, such as the CR8816 once 0986 adds the
+second one, this keeps a port's tag_8021q VLAN off the CPU port it does
+not use, as 784 does for the other 8021q taggers. With one CPU port
+nothing changes on the wire.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+wan's traffic runs on eth0 and lan1-3's on eth1 (the NSS firmware
+runs both, fw_mask 0x3); NAT from br-lan on eth1 to a stand-in WAN port
+on eth0 (lan3 with a host behind it) ran at 937 Mbit/s down and 940 up,
+the CPU at 0-9 %, 98-100 % of the frames offloaded on both conduits.
+Of 300 unicast frames to an unknown address that came in on a
+standalone lan3, whose conduit is eth1, eth1 received all 300 and
+eth0 no more than its background traffic (11 frames, as when idle).
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3512,6 +3512,35 @@ yt921x_vlan_add(struct yt921x_priv *priv
+ 					masks, ctrls);
+ }
+ 
++/* yt921x-8021q: change the members (@clr off, then @set on) and the untag
++ * bits (@untag_clr off, then @untag_set on) of VLAN @vid.
++ */
++static int
++yt921x_8021q_vlan_rmw(struct yt921x_priv *priv, u16 vid, u16 clr, u16 set,
++		      u16 untag_clr, u16 untag_set)
++{
++	u32 ctrls[2];
++	u16 members;
++	u16 untag;
++	int res;
++
++	res = yt921x_regs_read(priv, YT921X_VLANn_CTRL(vid), ctrls, 2);
++	if (res)
++		return res;
++
++	members = FIELD_GET(YT921X_VLAN_CTRLa_PORTS_M, ctrls[0]);
++	members = (members & ~clr) | set;
++	untag = FIELD_GET(YT921X_VLAN_CTRLb_UNTAG_PORTS_M, ctrls[1]);
++	untag = ((untag & ~untag_clr) | untag_set) & members;
++
++	ctrls[0] &= ~YT921X_VLAN_CTRLa_PORTS_M;
++	ctrls[0] |= YT921X_VLAN_CTRLa_PORTS(members);
++	ctrls[1] &= ~YT921X_VLAN_CTRLb_UNTAG_PORTS_M;
++	ctrls[1] |= YT921X_VLAN_CTRLb_UNTAG_PORTS(untag);
++
++	return yt921x_reg64_write(priv, YT921X_VLANn_CTRL(vid), ctrls);
++}
++
+ static int
+ yt921x_pvid_clear(struct yt921x_priv *priv, int port)
+ {
+@@ -3826,8 +3855,8 @@ yt921x_bridge_join(struct yt921x_priv *p
+  *  - no Motorcomm tag on the CPU port (EXT_CPU_PORT_TAG_EN off);
+  *  - every port VLAN-aware with ingress filtering; a user port is an
+  *    untagged member of its tag_8021q VID (3072 + port standalone, the
+- *    bridge VID in a VLAN-unaware bridge), which is also its PVID; the CPU
+- *    port is a tagged member of all of them (yt921x_vlan_add() does that);
++ *    bridge VID in a VLAN-unaware bridge), which is also its PVID; its own
++ *    CPU port is a tagged member of each (yt921x_8021q_vlan_add());
+  *  - unknown unicast/multicast is flooded inside the VLAN instead of
+  *    trapped, since a trapped frame would need the CPU tag to say where it
+  *    came from;
+@@ -4103,18 +4132,33 @@ static int yt921x_8021q_mode(struct yt92
+ 	return err;
+ }
+ 
++/* @port alone into VLAN @vid. yt921x_vlan_add() puts every CPU port in as
++ * well, which is what tag_yt921x mode wants; tag_8021q asks for the CPU
++ * port of a VID itself, and only for the CPU port of the user port that
++ * needs it (dsa_port_tag_8021q_vlan_match()). With every CPU port in every
++ * tag_8021q VLAN, a second conduit would get a copy of each frame flooded
++ * in a standalone port's VLAN.
++ */
++static int yt921x_8021q_vlan_add(struct yt921x_priv *priv, int port, u16 vid,
++				 bool untagged)
++{
++	return yt921x_8021q_vlan_rmw(priv, vid, 0, BIT(port),
++				     untagged ? 0 : BIT(port),
++				     untagged ? BIT(port) : 0);
++}
++
+ static int
+ yt921x_dsa_tag_8021q_vlan_add(struct dsa_switch *ds, int port, u16 vid,
+ 			      u16 flags)
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	bool user = !dsa_is_cpu_port(ds, port);
++	bool untagged = user && (flags & BRIDGE_VLAN_INFO_UNTAGGED);
+ 	int res;
+ 
+ 	mutex_lock(&priv->reg_lock);
+-	/* yt921x_vlan_add() puts the CPU ports in as tagged members too */
+-	res = yt921x_vlan_add(priv, port, vid,
+-			      user && (flags & BRIDGE_VLAN_INFO_UNTAGGED));
++	/* The CPU port comes with a call of its own, as a tagged member */
++	res = yt921x_8021q_vlan_add(priv, port, vid, untagged);
+ 	if (!res && user && (flags & BRIDGE_VLAN_INFO_PVID))
+ 		res = yt921x_port_set_pvid(priv, port, vid);
+ 	mutex_unlock(&priv->reg_lock);
+@@ -4129,7 +4173,7 @@ yt921x_dsa_tag_8021q_vlan_del(struct dsa
+ 	int res;
+ 
+ 	mutex_lock(&priv->reg_lock);
+-	res = yt921x_vlan_del(priv, port, vid);
++	res = yt921x_8021q_vlan_rmw(priv, vid, BIT(port), 0, BIT(port), 0);
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+@@ -4162,7 +4206,8 @@ yt921x_8021q_bridge_join(struct dsa_swit
+ 			 struct netlink_ext_ack *extack)
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+-	u16 vid = dsa_tag_8021q_standalone_vid(dsa_to_port(ds, port));
++	struct dsa_port *dp = dsa_to_port(ds, port);
++	u16 vid = dsa_tag_8021q_standalone_vid(dp);
+ 	int res;
+ 
+ 	if (br_vlan_enabled(bridge.dev)) {
+@@ -4182,10 +4227,14 @@ yt921x_8021q_bridge_join(struct dsa_swit
+ 
+ 	/* What the host sends to this port without the bridge forwarding
+ 	 * it (link-local frames) still leaves in the standalone VID: keep
+-	 * the port, untagged, and the CPU in it, without making it the PVID.
++	 * the port, untagged, and its own CPU port, tagged, in it, without
++	 * making it the PVID. tag_8021q took both out of it for the swap.
+ 	 */
+ 	mutex_lock(&priv->reg_lock);
+-	res = yt921x_vlan_add(priv, port, vid, true);
++	res = yt921x_8021q_vlan_add(priv, port, vid, true);
++	if (!res)
++		res = yt921x_8021q_vlan_add(priv, dp->cpu_dp->index, vid,
++					    false);
+ 	mutex_unlock(&priv->reg_lock);
+ 	if (res) {
+ 		dsa_tag_8021q_bridge_leave(ds, port, bridge);

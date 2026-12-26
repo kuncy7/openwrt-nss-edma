@@ -1,0 +1,855 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: support 802.1Q uppers and VLAN-aware
+ bridges under yt921x-8021q
+
+Under yt921x-8021q no VID other than the tag_8021q ones went into the
+switch. The driver set neither needs_standalone_vlan_filtering nor
+vlan_upper_filtering_always, so the user ports did not advertise
+NETIF_F_HW_VLAN_CTAG_FILTER, the core never asked for the VLAN of an
+802.1Q upper, and the -EOPNOTSUPP that port_vlan_add had for it never
+reached anybody. An upper such as wan.35 (PPPoE or IPTV behind an ISP
+that wants its traffic tagged) came up, and every tagged frame was
+dropped by the switch's ingress filter, without a word.
+
+VLAN-aware bridges were refused with -EOPNOTSUPP as well, and that did
+not reach the user either: the bridge takes -EOPNOTSUPP from
+vlan_filtering for "not offloaded" and turns VLAN filtering on in
+software anyway, and the core turns it from port_bridge_join into a
+software bridge. Either way the bridge was VLAN-aware on top of ports
+whose switch knows the tag_8021q VIDs only, and dropped its tagged
+frames silently: an OpenWrt config with a bridge-vlan section for these
+ports (guest VLANs, the WAN in a VLAN of br-lan, a trunk to a managed
+switch) did not work.
+
+Support both the way the sibling tag_8021q taggers do - 761/779 and
+0959e for qca-8021q, 762/779 for rtl8365mb-8021q, 0959d for
+an8855-8021q. They share their state: every VLAN table entry that is
+not a tag_8021q one, an upper's or a bridge's, is written whole from it
+by one function, yt921x_8021q_vlan_sync().
+
+802.1Q uppers:
+
+ - opt in to ds->vlan_upper_filtering_always (0959b) while the tagger
+   is yt921x-8021q, so that the user ports advertise
+   NETIF_F_HW_VLAN_CTAG_FILTER standalone and bridged, and keep their
+   uppers when they join or leave a bridge;
+ - port_vlan_add of a VLAN without orig_dev - the core's upper path -
+   makes the port and its own CPU port tagged members of it. The tagger
+   already carries such a frame with the upper's tag alone and hands a
+   received one to the port that has the upper, so a VID can belong to
+   one port only: the driver keeps track of the owner and refuses a
+   second port with -EBUSY, and the tag_8021q range 3072-4095 too;
+ - port_vlan_del takes out what port_vlan_add put in, and nothing else;
+ - when the port changes conduit (0986), the VLANs of its uppers trade
+   the old CPU port for the new one.
+
+VLAN-aware bridges:
+
+ - A bridge's VLANs (port_vlan_add/del with orig_dev) are recorded per
+   port - member, untagged, PVID - whether the bridge filters VLANs or
+   not. While it does not, they stay in software as before; the
+   tag_8021q VIDs do the forwarding.
+ - When the port's bridge turns VLAN filtering on (also when the port
+   joins a bridge that has it on: the core replays the VLANs first),
+   its VLANs go into the switch as they are, PVID and untagged
+   included, with the port's own CPU port a tagged member of each. The
+   PVID register then holds the bridge's PVID instead of the tag_8021q
+   one; without a bridge PVID untagged frames are dropped, as the
+   bridge would. Turning it off, or leaving the bridge, takes them out
+   and puts the tag_8021q PVID back. A bridge VLAN added or changed
+   while filtering is on goes in at once.
+ - One VID names one thing on the whole switch, as the VID is all the
+   tagger has: an 802.1Q upper of one port, or a VLAN of one VLAN-aware
+   bridge. A bridge VLAN taken by an upper or another VLAN-aware bridge,
+   an upper whose VID a VLAN-aware bridge uses, and VIDs 3072-4095 are
+   refused with a message ("yt921x-8021q: VID is already ..."). Turning
+   VLAN filtering on checks all the bridge's recorded VLANs, over all
+   its ports, before anything changes, so the first port asked refuses,
+   as qca8k_bridge_vlans_install() does (779). The VLANs of a
+   VLAN-unaware bridge do not count: an ordinary br-lan with its default
+   PVID 1 can sit next to a VLAN-aware bridge that uses VID 1.
+ - An 802.1ad VLAN-aware bridge is refused (the ports parse C-tags only).
+ - The tagger hands a frame received in such a VLAN, when no port has an
+   upper with that VID, to a port of the VLAN-aware bridge that has the
+   VLAN, through dsa_find_designated_vlan_aware_bridge_port_by_vid()
+   from 779, with the tag on for the bridge. On transmit a frame the
+   bridge forwards already carries its VLAN; a unicast frame sent on a
+   bridged port itself (the flowtable's direct transmit, see 0982) goes
+   in the VLAN tag it wears, or else in the port's PVID, as 782 does for
+   qca-8021q, so that the switch delivers it by its FDB.
+ - The CPU ports are put in FORWARD in every STP instance, not only in
+   instance 0: the VLANs of a VLAN-aware bridge with MST on use the
+   others (yt921x_dsa_vlan_msti_set()).
+
+The -EOPNOTSUPP refusals that 0980 had in port_vlan_add, vlan_filtering
+and port_bridge_join go.
+
+Limitations, under yt921x-8021q only (tag_yt921x mode is unchanged):
+
+ - one port per VID: lan1.10 and lan2.10 at the same time are refused,
+   since the switch hands the CPU a frame of that VLAN with its tag
+   alone and nothing tells which port it came from;
+ - 802.1ad uppers stay in software, as the ports only parse C-tags;
+ - as on the other taggers, the host knows which bridge a frame came
+   from, not which of its ports (the switch forwards between its own
+   ports by itself); IGMP snooping on bridged ports is not reliable,
+   nor are 802.1X and LLDP until "pass link-local frames to the CPU
+   under yt921x-8021q", later in the series; STP BPDUs do not reach
+   the host in this mode at all;
+ - a port of a VLAN-unaware bridge still drops tagged frames that are
+   not an 802.1Q upper's (it does not pass them through transparently);
+ - a full-size frame with a tag needs the room 967-57 leaves in the
+   port's frame size limit;
+ - when a port with an 802.1Q upper changes conduit, the core's
+   refcount of the upper's VLAN stays on the old CPU port (0959b keeps
+   uppers out of the core's migration); the switch is right, but
+   deleting the upper afterwards may log "failed to kill vid". The
+   upper's address follows the port with 646;
+ - turning vlan_filtering on in place ("ip link set br-lan type bridge
+   vlan_filtering 1") works from the recorded VLANs; netifd rebuilds
+   the bridge anyway.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+ - lan3.35, on a port of the VLAN-unaware br-lan, against a peer that
+   tags VID 35: pings pass, rx-vlan-filter is on; lan1.35 is refused
+   ("VID is already an 802.1Q upper of another port"), lan2.3100 too
+   ("VIDs 3072-4095 are reserved for tag_8021q"); lan3 leaving and
+   rejoining br-lan keeps lan3.35 working. Frames above 1514 bytes were
+   dropped without 967-57; an upper whose port changes conduit follows
+   it with 646;
+ - vlan_filtering turned on and off in place on br-lan (lan1-3): the
+   hosts on lan1 and lan3 kept working, 40 of 40 pings to the router
+   passed during the change; VID 10 tagged on lan3 with br-lan.10:
+   pings pass, 1472 bytes too (with 967-57), and VLAN 1 stays untagged;
+   refused, each with its message: "bridge vlan add dev lan2 vid 35"
+   while lan3.35 exists, lan2.10 while br-lan has VLAN 10 ("VID is
+   already a VLAN of a VLAN-aware bridge"), vid 3100;
+ - bridge-vlan sections through netifd: br-lan VLAN-aware with VID 10
+   tagged on lan3 and br-lan.10 against a peer's VLAN 10 interface.
+   The untagged LAN kept working, pings in VID 10 passed at 56 and at
+   1472 bytes, and the peer saw them tagged; the LAN was down for
+   about 4 s at the change;
+ - a second VLAN-aware bridge, on lan2: a VID that the other VLAN-aware
+   bridge has is refused with -EBUSY, both on "bridge vlan add" and on
+   turning VLAN filtering on, another VID is accepted, and a VLAN-aware
+   bridge with VID 1 sits next to the VLAN-unaware br-lan. With the
+   rest of the series applied and VID 30 untagged on lan2: 480
+   broadcasts of the host in that VLAN left through lan2 only, 480 in
+   each of VLAN 1 and 10 of br-lan through lan1 and lan3 only, the
+   host on lan2 was learnt in VLAN 30, and 200 multicasts it sent
+   reached no other port.
+MST could not be tested with this patch alone: the bridge refuses
+mst_enabled, as the DSA core wants port_vlan_fast_age for it, which
+this driver does not have; "make MST usable", later in the series,
+adds it. With wan moved to eth1 and made a member of a VLAN of br-lan,
+PPPoE came up on br-lan.2. VLAN separation, checked by capture, fails
+on egress with this patch alone: a frame flooded in a VLAN (broadcast,
+unknown unicast) also leaves through ports that are not members of it,
+while ingress filtering works. "filter VLANs on egress", the next
+patch, turns the egress filter on.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3625,6 +3625,362 @@ yt921x_pvid_set(struct yt921x_priv *priv
+ 	return 0;
+ }
+ 
++/* yt921x-8021q: the VLANs that are not tag_8021q ones.
++ *
++ * An 802.1Q upper of a user port (wan.35 for a PPPoE or IPTV ISP): the user
++ * ports advertise NETIF_F_HW_VLAN_CTAG_FILTER in this mode
++ * (ds->vlan_upper_filtering_always), so the core asks for its VLAN through
++ * port_vlan_add, without orig_dev. The port and its own CPU port become
++ * tagged members, and the tagger carries the upper's tag as it is; on
++ * receive, a VID outside the tag_8021q range goes to the port that has an
++ * upper with that VID. tag_8021q_upper[] keeps track of the owner.
++ *
++ * A VLAN with orig_dev is a bridge's. While the bridge is VLAN-unaware it
++ * stays in software - the tag_8021q VIDs do the forwarding - and is only
++ * recorded (tag_8021q_br_vlans[], _br_untagged[], _br_pvid[]). Once the
++ * bridge filters VLANs, the port's VLANs go into the switch as they are,
++ * PVID and untagged included, its own CPU port a tagged member of each,
++ * and the tagger hands a frame received in one of them to a port of that
++ * bridge which has the VLAN
++ * (dsa_find_designated_vlan_aware_bridge_port_by_vid()); the port's PVID
++ * register then holds the bridge's PVID instead of the tag_8021q one
++ * (yt921x_8021q_commit_pvid()). This is how qca8k, rtl8365mb and an8855 do
++ * it under their 802.1Q taggers.
++ *
++ * The VID is all the tagger has, so one VID names one thing on the whole
++ * switch: an 802.1Q upper of one port, or a VLAN of one VLAN-aware bridge
++ * (yt921x_8021q_vid_check()). The VLANs of a VLAN-unaware bridge are not in
++ * the switch and do not count until it turns VLAN filtering on, which is
++ * refused if one of them is taken by then.
++ *
++ * yt921x_8021q_vlan_sync() writes the VLAN table entry of such a VID from
++ * that state, whole: who is a member and who is untagged.
++ */
++static int yt921x_8021q_vlan_sync(struct yt921x_priv *priv, u16 vid)
++{
++	const u16 all = GENMASK(YT921X_PORT_NUM - 1, 0);
++	struct dsa_port *dp;
++	u16 members = 0;
++	u16 untag = 0;
++
++	if (!vid || vid_is_dsa_8021q(vid))
++		return 0;
++
++	dsa_switch_for_each_user_port(dp, &priv->ds) {
++		int port = dp->index;
++		bool upper = priv->tag_8021q_upper[vid] == port + 1;
++		bool bridge = test_bit(port, &priv->tag_8021q_filtering) &&
++			      test_bit(vid, priv->tag_8021q_br_vlans[port]);
++
++		if (!upper && !bridge)
++			continue;
++
++		members |= BIT(port) | BIT(dp->cpu_dp->index);
++		if (!upper && test_bit(vid, priv->tag_8021q_br_untagged[port]))
++			untag |= BIT(port);
++	}
++
++	return yt921x_8021q_vlan_rmw(priv, vid, all, members, all, untag);
++}
++
++/* The PVID register holds the bridge's PVID while the port's bridge filters
++ * VLANs, the tag_8021q one otherwise. A VLAN-aware bridge without a PVID on
++ * the port drops untagged frames, as the bridge itself would.
++ */
++static int yt921x_8021q_commit_pvid(struct yt921x_priv *priv, int port)
++{
++	bool aware = test_bit(port, &priv->tag_8021q_filtering);
++	u16 pvid;
++	int res;
++
++	pvid = aware ? priv->tag_8021q_br_pvid[port] :
++		       priv->tag_8021q_pvid[port];
++	if (!pvid) {
++		/* Without a tag_8021q PVID (half-way through a swap of the
++		 * tag_8021q VIDs) the register keeps what it has
++		 */
++		if (!aware)
++			return 0;
++		return yt921x_reg_set_bits(priv, YT921X_PORTn_VLAN_CTRL1(port),
++					   YT921X_PORT_VLAN_CTRL1_CVLAN_DROP_UNTAGGED);
++	}
++
++	res = yt921x_port_set_pvid(priv, port, pvid);
++	if (res)
++		return res;
++
++	return yt921x_reg_clear_bits(priv, YT921X_PORTn_VLAN_CTRL1(port),
++				     YT921X_PORT_VLAN_CTRL1_CVLAN_DROP_UNTAGGED);
++}
++
++/* May @port have @vid, as a VLAN of the VLAN-aware bridge @br or, with @br
++ * NULL, for an 802.1Q upper?
++ */
++static int
++yt921x_8021q_vid_check(struct yt921x_priv *priv, int port, u16 vid,
++		       const struct net_device *br,
++		       struct netlink_ext_ack *extack)
++{
++	u8 owner = priv->tag_8021q_upper[vid];
++	struct dsa_port *dp;
++
++	if (vid_is_dsa_8021q(vid)) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x-8021q: VIDs 3072-4095 are reserved for tag_8021q");
++		return -EBUSY;
++	}
++
++	if (owner && br) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x-8021q: VID is already an 802.1Q upper of a port");
++		return -EBUSY;
++	}
++	if (owner && owner != port + 1) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x-8021q: VID is already an 802.1Q upper of another port");
++		return -EBUSY;
++	}
++
++	dsa_switch_for_each_user_port(dp, &priv->ds) {
++		if (!test_bit(dp->index, &priv->tag_8021q_filtering) ||
++		    !test_bit(vid, priv->tag_8021q_br_vlans[dp->index]))
++			continue;
++		if (!br) {
++			NL_SET_ERR_MSG_MOD(extack,
++					   "yt921x-8021q: VID is already a VLAN of a VLAN-aware bridge");
++			return -EBUSY;
++		}
++		if (dsa_port_bridge_dev_get(dp) != br) {
++			NL_SET_ERR_MSG_MOD(extack,
++					   "yt921x-8021q: VID is already a VLAN of another VLAN-aware bridge");
++			return -EBUSY;
++		}
++	}
++
++	return 0;
++}
++
++/* A bridge VLAN of @port: recorded always, in the switch while the bridge
++ * filters VLANs. A change of flags comes the same way.
++ */
++static int
++yt921x_8021q_bridge_vlan_add(struct yt921x_priv *priv, int port,
++			     const struct switchdev_obj_port_vlan *vlan,
++			     struct netlink_ext_ack *extack)
++{
++	struct dsa_port *dp = dsa_to_port(&priv->ds, port);
++	unsigned long *untagged = priv->tag_8021q_br_untagged[port];
++	unsigned long *vlans = priv->tag_8021q_br_vlans[port];
++	bool aware = test_bit(port, &priv->tag_8021q_filtering);
++	bool was_untagged;
++	bool was_member;
++	u16 vid = vlan->vid;
++	u16 old_pvid;
++	int res;
++
++	if (aware) {
++		res = yt921x_8021q_vid_check(priv, port, vid,
++					     dsa_port_bridge_dev_get(dp),
++					     extack);
++		if (res)
++			return res;
++	}
++
++	was_member = test_bit(vid, vlans);
++	was_untagged = test_bit(vid, untagged);
++	old_pvid = priv->tag_8021q_br_pvid[port];
++
++	__set_bit(vid, vlans);
++	__assign_bit(vid, untagged, vlan->flags & BRIDGE_VLAN_INFO_UNTAGGED);
++	if (vlan->flags & BRIDGE_VLAN_INFO_PVID)
++		priv->tag_8021q_br_pvid[port] = vid;
++	else if (old_pvid == vid)
++		priv->tag_8021q_br_pvid[port] = 0;
++
++	if (!aware)
++		return 0;
++
++	res = yt921x_8021q_vlan_sync(priv, vid);
++	if (!res)
++		res = yt921x_8021q_commit_pvid(priv, port);
++	if (res) {
++		__assign_bit(vid, vlans, was_member);
++		__assign_bit(vid, untagged, was_untagged);
++		priv->tag_8021q_br_pvid[port] = old_pvid;
++		yt921x_8021q_vlan_sync(priv, vid);
++		yt921x_8021q_commit_pvid(priv, port);
++	}
++
++	return res;
++}
++
++static int yt921x_8021q_bridge_vlan_del(struct yt921x_priv *priv, int port,
++					u16 vid)
++{
++	int res;
++
++	/* Only what yt921x_8021q_bridge_vlan_add() recorded comes out */
++	if (!test_bit(vid, priv->tag_8021q_br_vlans[port]))
++		return 0;
++
++	__clear_bit(vid, priv->tag_8021q_br_vlans[port]);
++	__clear_bit(vid, priv->tag_8021q_br_untagged[port]);
++	if (priv->tag_8021q_br_pvid[port] == vid)
++		priv->tag_8021q_br_pvid[port] = 0;
++
++	if (!test_bit(port, &priv->tag_8021q_filtering))
++		return 0;
++
++	res = yt921x_8021q_vlan_sync(priv, vid);
++	if (res)
++		return res;
++
++	return yt921x_8021q_commit_pvid(priv, port);
++}
++
++/* Put the recorded VLANs of @port into the switch (@on), or take them out */
++static int
++yt921x_8021q_filtering_set(struct yt921x_priv *priv, int port, bool on)
++{
++	unsigned int vid;
++	int res;
++
++	if (test_bit(port, &priv->tag_8021q_filtering) == on)
++		return 0;
++
++	__assign_bit(port, &priv->tag_8021q_filtering, on);
++
++	for_each_set_bit(vid, priv->tag_8021q_br_vlans[port], VLAN_N_VID) {
++		res = yt921x_8021q_vlan_sync(priv, vid);
++		if (res)
++			goto undo;
++	}
++
++	res = yt921x_8021q_commit_pvid(priv, port);
++	if (res)
++		goto undo;
++
++	return 0;
++
++undo:
++	__assign_bit(port, &priv->tag_8021q_filtering, !on);
++	for_each_set_bit(vid, priv->tag_8021q_br_vlans[port], VLAN_N_VID)
++		yt921x_8021q_vlan_sync(priv, vid);
++	yt921x_8021q_commit_pvid(priv, port);
++	return res;
++}
++
++/* The bridge of @port turns VLAN filtering on or off, or the port joins a
++ * bridge that has it on. Its VLANs came through port_vlan_add while the
++ * bridge was VLAN-unaware (or, on a join, just before this) and were only
++ * recorded. Check all of them, over all the bridge's ports, before anything
++ * changes, so that the first port asked refuses if a VID is taken, as
++ * qca8k_bridge_vlans_install() does; then install this port's.
++ */
++static int
++yt921x_8021q_vlan_filtering(struct yt921x_priv *priv, int port, bool on,
++			    struct netlink_ext_ack *extack)
++{
++	struct dsa_switch *ds = &priv->ds;
++	struct net_device *br = dsa_port_bridge_dev_get(dsa_to_port(ds, port));
++	struct dsa_port *member;
++	unsigned int vid;
++	u16 proto;
++	int res;
++
++	if (on && !br)
++		return 0;
++
++	/* The ports parse C-tags only (yt921x_vlan_aware_set()) */
++	if (on && !br_vlan_get_proto(br, &proto) && proto != ETH_P_8021Q) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x-8021q: a VLAN-aware bridge must use 802.1Q");
++		return -EINVAL;
++	}
++
++	mutex_lock(&priv->reg_lock);
++	if (on) {
++		dsa_switch_for_each_bridge_member(member, ds, br) {
++			for_each_set_bit(vid,
++					 priv->tag_8021q_br_vlans[member->index],
++					 VLAN_N_VID) {
++				res = yt921x_8021q_vid_check(priv,
++							     member->index,
++							     vid, br, extack);
++				if (res)
++					goto out;
++			}
++		}
++	}
++
++	res = yt921x_8021q_filtering_set(priv, port, on);
++out:
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
++static int
++yt921x_8021q_port_vlan_add(struct yt921x_priv *priv, int port,
++			   const struct switchdev_obj_port_vlan *vlan,
++			   struct netlink_ext_ack *extack)
++{
++	u16 vid = vlan->vid;
++	u8 owner;
++	int res;
++
++	/* VID 0, priority tags: the switch takes them as untagged */
++	if (!vid)
++		return 0;
++
++	mutex_lock(&priv->reg_lock);
++	if (vlan->obj.orig_dev) {
++		res = yt921x_8021q_bridge_vlan_add(priv, port, vlan, extack);
++		goto out;
++	}
++
++	res = yt921x_8021q_vid_check(priv, port, vid, NULL, extack);
++	if (res)
++		goto out;
++
++	owner = priv->tag_8021q_upper[vid];
++	priv->tag_8021q_upper[vid] = port + 1;
++	res = yt921x_8021q_vlan_sync(priv, vid);
++	if (res) {
++		priv->tag_8021q_upper[vid] = owner;
++		yt921x_8021q_vlan_sync(priv, vid);
++	}
++out:
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
++static int
++yt921x_8021q_port_vlan_del(struct yt921x_priv *priv, int port,
++			   const struct switchdev_obj_port_vlan *vlan)
++{
++	u16 vid = vlan->vid;
++	int res = 0;
++
++	if (!vid)
++		return 0;
++
++	mutex_lock(&priv->reg_lock);
++	if (vlan->obj.orig_dev) {
++		res = yt921x_8021q_bridge_vlan_del(priv, port, vid);
++	} else if (priv->tag_8021q_upper[vid] == port + 1) {
++		/* Only what yt921x_8021q_port_vlan_add() put in comes out */
++		priv->tag_8021q_upper[vid] = 0;
++		res = yt921x_8021q_vlan_sync(priv, vid);
++		if (res)
++			priv->tag_8021q_upper[vid] = port + 1;
++	}
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
+ static int
+ yt921x_dsa_port_vlan_filtering(struct dsa_switch *ds, int port,
+ 			       bool vlan_filtering,
+@@ -3636,13 +3992,9 @@ yt921x_dsa_port_vlan_filtering(struct ds
+ 	if (dsa_is_cpu_port(ds, port))
+ 		return 0;
+ 
+-	if (priv->tag_8021q) {
+-		if (!vlan_filtering)
+-			return 0;
+-		NL_SET_ERR_MSG_MOD(extack,
+-				   "yt921x-8021q: VLAN-aware bridges are not supported yet");
+-		return -EOPNOTSUPP;
+-	}
++	if (priv->tag_8021q)
++		return yt921x_8021q_vlan_filtering(priv, port, vlan_filtering,
++						   extack);
+ 
+ 	mutex_lock(&priv->reg_lock);
+ 	res = yt921x_vlan_filtering(priv, port, vlan_filtering);
+@@ -3663,9 +4015,8 @@ yt921x_dsa_port_vlan_del(struct dsa_swit
+ 	if (dsa_is_cpu_port(ds, port))
+ 		return 0;
+ 
+-	/* yt921x-8021q: see yt921x_dsa_port_vlan_add() */
+ 	if (priv->tag_8021q)
+-		return 0;
++		return yt921x_8021q_port_vlan_del(priv, port, vlan);
+ 
+ 	mutex_lock(&priv->reg_lock);
+ 	do {
+@@ -3704,17 +4055,8 @@ yt921x_dsa_port_vlan_add(struct dsa_swit
+ 	if (dsa_is_cpu_port(ds, port))
+ 		return 0;
+ 
+-	/* yt921x-8021q: the tag_8021q VIDs do the forwarding; a
+-	 * VLAN-unaware bridge's VLANs (VID 1, PVID, untagged) stay in
+-	 * software. VLAN uppers of a port are not supported yet.
+-	 */
+-	if (priv->tag_8021q) {
+-		if (vlan->obj.orig_dev || !vid)
+-			return 0;
+-		NL_SET_ERR_MSG_MOD(extack,
+-				   "yt921x-8021q: VLAN uppers are not supported yet");
+-		return -EOPNOTSUPP;
+-	}
++	if (priv->tag_8021q)
++		return yt921x_8021q_port_vlan_add(priv, port, vlan, extack);
+ 
+ 	mutex_lock(&priv->reg_lock);
+ 	do {
+@@ -3924,8 +4266,10 @@ yt921x_bridge_join(struct yt921x_priv *p
+  *    (yt921x_8021q_bridge_conduit_check()); yt921x_dsa_port_change_conduit()
+  *    moves a port.
+  *
+- * First step: standalone ports and VLAN-unaware bridges only. VLAN-aware
+- * bridges and VLAN uppers of a port are refused with -EOPNOTSUPP.
++ * Supported: standalone ports, VLAN-unaware and VLAN-aware bridges, and
++ * 802.1Q uppers of a user port (wan.35); a VID outside the tag_8021q range
++ * names one thing on the switch, an upper of one port or a VLAN of one
++ * VLAN-aware bridge, see yt921x_8021q_vlan_sync().
+  * Port isolation keeps doing the bridge separation as in tag_yt921x mode.
+  */
+ 
+@@ -3979,23 +4323,31 @@ static int yt921x_8021q_cpu_port_mode(st
+ 	 * VLAN-aware CPU port does not, and the tag_8021q VLANs use
+ 	 * instance 0 (STP_ID 0): without this every frame to and from the
+ 	 * CPU is dropped. Each CPU port's field is saved on its own, so that
+-	 * a second CPU port does not overwrite the first one's.
++	 * a second CPU port does not overwrite the first one's. The VLANs of
++	 * a VLAN-aware bridge with MST on use other instances
++	 * (yt921x_dsa_vlan_msti_set()), so every instance gets it.
+ 	 */
+-	if (on) {
+-		u32 val;
++	for (int n = 0; n < YT921X_MSTI_NUM; n++) {
++		u32 mask = YT921X_STP_PORTn_M(port);
++
++		if (on) {
++			u32 val;
++
++			res = yt921x_reg_read(priv, YT921X_STPn(n), &val);
++			if (res)
++				return res;
++			priv->tag_8021q_cpu_stp[n] &= ~mask;
++			priv->tag_8021q_cpu_stp[n] |= val & mask;
++		}
+ 
+-		res = yt921x_reg_read(priv, YT921X_STPn(0), &val);
++		res = yt921x_reg_update_bits(priv, YT921X_STPn(n), mask,
++					     on ? YT921X_STP_PORTn_FORWARD(port) :
++						  priv->tag_8021q_cpu_stp[n] & mask);
+ 		if (res)
+ 			return res;
+-		priv->tag_8021q_cpu_stp &= ~YT921X_STP_PORTn_M(port);
+-		priv->tag_8021q_cpu_stp |= val & YT921X_STP_PORTn_M(port);
+ 	}
+ 
+-	return yt921x_reg_update_bits(priv, YT921X_STPn(0),
+-				      YT921X_STP_PORTn_M(port),
+-				      on ? YT921X_STP_PORTn_FORWARD(port) :
+-					   priv->tag_8021q_cpu_stp &
+-					   YT921X_STP_PORTn_M(port));
++	return 0;
+ }
+ 
+ static int yt921x_8021q_user_port_mode(struct yt921x_priv *priv, int port,
+@@ -4232,8 +4584,13 @@ yt921x_dsa_tag_8021q_vlan_add(struct dsa
+ 	mutex_lock(&priv->reg_lock);
+ 	/* The CPU port comes with a call of its own, as a tagged member */
+ 	res = yt921x_8021q_vlan_add(priv, port, vid, untagged);
+-	if (!res && user && (flags & BRIDGE_VLAN_INFO_PVID))
+-		res = yt921x_port_set_pvid(priv, port, vid);
++	if (!res && user && (flags & BRIDGE_VLAN_INFO_PVID)) {
++		/* The register has the bridge's PVID instead while the port's
++		 * bridge filters VLANs
++		 */
++		priv->tag_8021q_pvid[port] = vid;
++		res = yt921x_8021q_commit_pvid(priv, port);
++	}
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+@@ -4247,6 +4604,8 @@ yt921x_dsa_tag_8021q_vlan_del(struct dsa
+ 
+ 	mutex_lock(&priv->reg_lock);
+ 	res = yt921x_8021q_vlan_rmw(priv, vid, BIT(port), 0, BIT(port), 0);
++	if (priv->tag_8021q_pvid[port] == vid)
++		priv->tag_8021q_pvid[port] = 0;
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+@@ -4319,15 +4678,12 @@ yt921x_8021q_bridge_join(struct dsa_swit
+ 	if (res)
+ 		goto undo;
+ 
+-	if (br_vlan_enabled(bridge.dev)) {
+-		NL_SET_ERR_MSG_MOD(extack,
+-				   "yt921x-8021q: VLAN-aware bridges are not supported yet");
+-		res = -EOPNOTSUPP;
+-		goto undo;
+-	}
+-
+ 	/* The port trades its standalone VID for the bridge's; tag_8021q
+-	 * calls yt921x_dsa_tag_8021q_vlan_del/_add for the swap.
++	 * calls yt921x_dsa_tag_8021q_vlan_del/_add for the swap. In a
++	 * VLAN-aware bridge the bridge VID is unused - the bridge's VLANs do
++	 * the forwarding, installed by yt921x_8021q_vlan_filtering(), which
++	 * the core calls after replaying them - but it is there should the
++	 * bridge turn VLAN filtering off.
+ 	 */
+ 	res = dsa_tag_8021q_bridge_join(ds, port, bridge, tx_fwd_offload,
+ 					extack);
+@@ -4368,7 +4724,19 @@ yt921x_8021q_bridge_leave(struct dsa_swi
+ 	int res;
+ 
+ 	mutex_lock(&priv->reg_lock);
+-	res = yt921x_8021q_userport_standalone(priv, port);
++	/* The core has deleted the bridge's VLANs from the port by now, and
++	 * resets VLAN filtering only after this; forget them here already,
++	 * so that the standalone VID below becomes the PVID.
++	 */
++	res = yt921x_8021q_filtering_set(priv, port, false);
++	/* It marks the port as filtering again if it fails, but a port that
++	 * leaves is out of the bridge either way
++	 */
++	__clear_bit(port, &priv->tag_8021q_filtering);
++	bitmap_zero(priv->tag_8021q_br_vlans[port], VLAN_N_VID);
++	bitmap_zero(priv->tag_8021q_br_untagged[port], VLAN_N_VID);
++	priv->tag_8021q_br_pvid[port] = 0;
++	res = yt921x_8021q_userport_standalone(priv, port) ?: res;
+ 	mutex_unlock(&priv->reg_lock);
+ 	if (res)
+ 		dev_err(dev, "Failed to %s port %d: %i\n", "unbridge", port,
+@@ -4380,7 +4748,8 @@ yt921x_8021q_bridge_leave(struct dsa_swi
+ 
+ /* yt921x-8021q: refuse a bridge across both conduits where the error
+  * reaches the user (ip link, netifd), see
+- * yt921x_8021q_bridge_conduit_check().
++ * yt921x_8021q_bridge_conduit_check(). A taken VID of a VLAN-aware bridge
++ * is refused when the port turns VLAN filtering on, in the same join.
+  */
+ static int
+ yt921x_dsa_port_prechangeupper(struct dsa_switch *ds, int port,
+@@ -4410,7 +4779,8 @@ yt921x_dsa_port_prechangeupper(struct ds
+  * has no such limit.
+  *
+  * yt921x-8021q: the port's own CPU port is the only one it may reach
+- * (yt921x_8021q_foreign_cpus()), and that moves along. A port whose bridge
++ * (yt921x_8021q_foreign_cpus()), and the VLANs of its 802.1Q uppers have
++ * that CPU port as their other member; both move along. A port whose bridge
+  * still has other ports on the old conduit is refused, see
+  * yt921x_8021q_bridge_conduit_check().
+  */
+@@ -4425,6 +4795,15 @@ static int yt921x_8021q_move_cpu(struct
+ 	if (res)
+ 		return res;
+ 
++	for (int vid = 1; vid < VLAN_N_VID; vid++) {
++		if (priv->tag_8021q_upper[vid] != port + 1)
++			continue;
++		res = yt921x_8021q_vlan_rmw(priv, vid, BIT(from), BIT(to),
++					    BIT(from) | BIT(to), 0);
++		if (res)
++			return res;
++	}
++
+ 	return 0;
+ }
+ 
+@@ -4525,6 +4904,7 @@ yt921x_dsa_change_tag_protocol(struct ds
+ 	if (!on) {
+ 		dsa_tag_8021q_unregister(ds);
+ 		priv->tag_8021q = false;
++		ds->vlan_upper_filtering_always = false;
+ 		mutex_lock(&priv->reg_lock);
+ 		res = yt921x_8021q_mode(priv, false);
+ 		mutex_unlock(&priv->reg_lock);
+@@ -4537,6 +4917,13 @@ yt921x_dsa_change_tag_protocol(struct ds
+ 	if (res)
+ 		goto restore;
+ 
++	memset(priv->tag_8021q_upper, 0, sizeof(priv->tag_8021q_upper));
++	priv->tag_8021q_filtering = 0;
++	memset(priv->tag_8021q_pvid, 0, sizeof(priv->tag_8021q_pvid));
++	memset(priv->tag_8021q_br_pvid, 0, sizeof(priv->tag_8021q_br_pvid));
++	memset(priv->tag_8021q_br_vlans, 0, sizeof(priv->tag_8021q_br_vlans));
++	memset(priv->tag_8021q_br_untagged, 0,
++	       sizeof(priv->tag_8021q_br_untagged));
+ 	priv->tag_8021q = true;
+ 	res = dsa_tag_8021q_register(ds, htons(ETH_P_8021Q));
+ 	if (res) {
+@@ -4544,6 +4931,13 @@ yt921x_dsa_change_tag_protocol(struct ds
+ 		goto restore;
+ 	}
+ 
++	/* An 802.1Q upper's VLAN is the only way its frames reach the CPU:
++	 * the user ports advertise NETIF_F_HW_VLAN_CTAG_FILTER from now on
++	 * (dsa_user_setup_tagger() runs after this), standalone or bridged,
++	 * so that the core asks for it (as qca8k and an8855 do).
++	 */
++	ds->vlan_upper_filtering_always = true;
++
+ 	return 0;
+ 
+ restore:
+--- a/drivers/net/dsa/yt921x.h
++++ b/drivers/net/dsa/yt921x.h
+@@ -1116,8 +1116,8 @@ struct yt921x_priv {
+ 	bool tag_8021q;
+ 	bool tag_8021q_saved;
+ 	u32 tag_8021q_act_unk[2];
+-	/* STPn(0) fields of the CPU ports, each saved on its own */
+-	u32 tag_8021q_cpu_stp;
++	/* STPn() fields of the CPU ports, each saved on its own */
++	u32 tag_8021q_cpu_stp[YT921X_MSTI_NUM];
+ 	/* the ports whose tag_8021q_egr[] holds what the register had */
+ 	u16 tag_8021q_egr_saved;
+ 	u32 tag_8021q_egr[YT921X_PORT_NUM];
+@@ -1125,6 +1125,19 @@ struct yt921x_priv {
+ 	u32 tag_8021q_filt[2];
+ 	bool tag_8021q_tpid_saved;
+ 	u32 tag_8021q_tpid_egr0;
++	/* the user port an 802.1Q upper's VID belongs to, + 1; 0 if none */
++	u8 tag_8021q_upper[VLAN_N_VID];
++	/* VLAN-aware bridges, see yt921x_8021q_vlan_sync(): the user ports
++	 * whose bridge filters VLANs in the switch; per port the tag_8021q
++	 * PVID and the bridge's (the register holds one of them), and the
++	 * bridge's VLANs and which of them are untagged, recorded also while
++	 * the bridge is VLAN-unaware.
++	 */
++	unsigned long tag_8021q_filtering;
++	u16 tag_8021q_pvid[YT921X_PORT_NUM];
++	u16 tag_8021q_br_pvid[YT921X_PORT_NUM];
++	unsigned long tag_8021q_br_vlans[YT921X_PORT_NUM][BITS_TO_LONGS(VLAN_N_VID)];
++	unsigned long tag_8021q_br_untagged[YT921X_PORT_NUM][BITS_TO_LONGS(VLAN_N_VID)];
+ };
+ 
+ #endif
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -86,8 +86,9 @@ static struct sk_buff *yt921x_8021q_xmit
+ 
+ 		tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
+ 	} else if (bridge && bridge->tx_fwd_offload &&
+-		   !br_vlan_enabled(bridge->dev) &&
+ 		   is_unicast_ether_addr(eth_hdr(skb)->h_dest)) {
++		u16 pvid;
++
+ 		/* A unicast frame sent on a bridged port itself, not by the
+ 		 * bridge: the flowtable transmits its flows this way
+ 		 * (FLOW_OFFLOAD_XMIT_DIRECT), to the port the bridge learnt
+@@ -96,10 +97,19 @@ static struct sk_buff *yt921x_8021q_xmit
+ 		 * which yt921x_8021q_bridge_join() keeps for the frames the
+ 		 * host sends on the port itself, would put the frame out of
+ 		 * exactly that port. In the bridge's VLAN the switch delivers
+-		 * it by its own FDB instead. Broadcast and multicast keep the
++		 * it by its own FDB instead: the tag_8021q bridge VID of a
++		 * VLAN-unaware bridge, the VLAN tag the frame already wears
++		 * or else the port's PVID in a VLAN-aware one, as
++		 * qca_8021q_xmit() does. Broadcast and multicast keep the
+ 		 * port's VLAN, or they would be flooded to the whole bridge.
+ 		 */
+-		tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
++		if (!br_vlan_enabled(bridge->dev))
++			tx_vid = dsa_tag_8021q_bridge_vid(bridge->num);
++		else if (skb_vlan_tag_present(skb) ||
++			 skb->protocol == htons(ETH_P_8021Q))
++			return skb;
++		else if (!br_vlan_get_pvid_rcu(netdev, &pvid) && pvid)
++			tx_vid = pvid;
+ 	}
+ 
+ 	if (yt921x_8021q_upper_tagged(skb, netdev))
+@@ -141,12 +151,23 @@ static struct sk_buff *yt921x_8021q_rcv(
+ 
+ 	dsa_8021q_rcv(skb, &src_port, &switch_id, &vbid, &vid);
+ 
+-	if (vid >= 0 && !vid_is_dsa_8021q(vid) && skb_vlan_tag_present(skb))
++	/* A VLAN that is not a tag_8021q one: dsa_8021q_rcv() left its tag on
++	 * the skb. It is the VLAN of an 802.1Q upper of a port, or one of a
++	 * VLAN-aware bridge, handed to a port of that bridge which has the
++	 * VLAN (which of its ports the frame came from is not known; the
++	 * bridge does its own VLAN handling on the tag), as qca_8021q_rcv()
++	 * does.
++	 */
++	if (vid >= 0 && !vid_is_dsa_8021q(vid) && skb_vlan_tag_present(skb)) {
+ 		skb->dev = yt921x_8021q_find_vlan_upper(netdev, skb->vlan_proto,
+ 							vid);
+-	else
++		if (!skb->dev)
++			skb->dev = dsa_find_designated_vlan_aware_bridge_port_by_vid(netdev,
++										      vid);
++	} else {
+ 		skb->dev = dsa_tag_8021q_find_user(netdev, src_port, switch_id,
+ 						   vid, vbid);
++	}
+ 	if (!skb->dev) {
+ 		net_warn_ratelimited("%s: dropped frame from %pM proto 0x%04x: src_port=%d switch_id=%d vid=%d vbid=%d\n",
+ 				     netdev->name, eth_hdr(skb)->h_source,

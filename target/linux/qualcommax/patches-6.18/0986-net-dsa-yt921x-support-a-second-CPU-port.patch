@@ -1,0 +1,506 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: support a second CPU port
+
+A YT9215S board can have a second CPU link next to the 2500base-x port
+8: the Xiaomi CR8816 wires GMAC0 through the IPQ5018 internal GE PHY,
+back to back, into the switch's PHY on port 4, like the QCA8337 PHY4 of
+the CR8806. The DTS describes port 4 as a CPU port with a phy-handle to
+its internal PHY and phy-mode "internal"; yt921x_port_config() and
+yt921x_dsa_phylink_get_caps() already take "internal" on ports 0-4 of a
+YT9215S, port_setup treats it as any CPU port, and 714 opens GMAC0 at
+probe so that the two PHYs negotiate. What did not work with two CPU
+ports:
+
+ - The DSA core gives every user port to the first CPU port in port
+   order, port 4: all ports on the 1 GbE PHY link at boot, the 2.5G
+   link idle, and nss-dwmac.init's tagger switch taking down the
+   conduit of the PHY-to-PHY link.
+ - EXT_CPU_PORT, the one port that adds and parses the Motorcomm tag,
+   was set to the lowest-numbered CPU port, in yt921x_chip_setup_dsa()
+   (967-03) and in the restore path of 0980. With ports 4 and 8 that is
+   4, so tag_yt921x would not work on port 8 at all.
+ - Without port_change_conduit the DSA core refuses to move a port to
+   another conduit, so netifd's "conduit" option (wan on eth0, the lan
+   ports on eth1) failed with -EOPNOTSUPP and there was no split.
+ - Under yt921x-8021q the CPU-port STP state was saved in one variable,
+   which the second CPU port overwrote; going back to tag_yt921x put
+   the first CPU port's state back wrong.
+ - A CPU port could reach the other CPU port (isolation BIT(port)), and
+   every user port both CPU ports.
+
+Fix these:
+
+ - .preferred_default_local_cpu_port picks a MAC port (8 or 9) when
+   there is one, as 711-08 does for qca8k, so the PHY-to-PHY link is
+   the second conduit, used only by the ports moved there.
+ - EXT_CPU_PORT is the CPU port the user ports were given at setup,
+   remembered in priv->ext_cpu_port and used by the 8021q restore path.
+ - .port_change_conduit: in tag_yt921x mode only that CPU port can carry
+   the tag, so a move to another CPU port is refused with "yt921x: the
+   Motorcomm tag works on one CPU port only, switch to yt921x-8021q to
+   use this conduit". Under yt921x-8021q the move is done: the port's
+   isolation opens to its new CPU port and closes to the old one; the
+   standalone tag_8021q VLAN moves with 784's helpers, and a bridged
+   port is taken out of and back into its bridge by the core.
+   Going back to tag_yt921x with a port on the other CPU port is
+   refused (-EBUSY, with a message in the log).
+ - yt921x-8021q with two CPU ports: each CPU port's STP field is saved
+   on its own; a CPU port is isolated from all CPU ports, itself
+   included, and still reaches every user port (the VLAN table limits
+   it); a user port reaches its own CPU port only, standalone and
+   bridged (yt921x_8021q_foreign_cpus()). The rest of 0980's CPU-port
+   setup - egress C-tag mode, ingress filter, untagged drop, learning -
+   already ran for every CPU port, and the unknown-frame filters,
+   ACT_UNK and the egress TPID are global. The VLAN table gives each
+   tag_8021q VLAN to the port's own CPU port (0983).
+ - A bridge keeps its ports on one conduit under yt921x-8021q: joining
+   a bridge whose other ports use the other conduit, or moving a
+   bridged port away from its bridge mates' conduit, is refused with
+   "yt921x-8021q: the ports of a bridge must share one conduit", the
+   join in port_prechangeupper, where the error reaches the user. Such a
+   bridge's VLAN would have both CPU ports in it: the host would get
+   every flooded frame twice, and an address learnt on one CPU port
+   would make the switch drop the replies of a port on the other.
+
+Limitations: tag_yt921x mode still uses one CPU port. A bridge cannot
+span both conduits; move its ports to one conduit first. A LAG as a
+conduit is refused.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+ - the PHY-to-PHY link of port 4 came up at 1 Gbit/s on all of five
+   boots (three warm, two cold), wan on eth0, lan1-3 on eth1, NSS
+   fw_mask 0x3, also after a sysupgrade that kept the settings;
+ - lan1-3 taken out of br-lan, moved to eth0 together and back into
+   br-lan: 0 of 22 pings lost over 25 s, eth0's counters moved; and
+   back to eth1;
+ - a bridge across both conduits is refused both ways: lan2 on eth0
+   joining br-lan, and lan2 in br-lan moving to eth0;
+ - with NSS off, the Motorcomm tag: "ip link set wan type dsa conduit
+   eth0" is refused and wan stays on eth1, WAN and LAN work; writing
+   yt921x to dsa/tagging with wan on eth0 is refused ("port 3 is on CPU
+   port 4, the Motorcomm tag only works on CPU port 8") and accepted
+   once wan is back on eth1;
+ - NAT from br-lan on eth1 to a stand-in WAN port on eth0 (lan3, moved
+   there, with a host behind it): 937 Mbit/s down and 940 up, 865 + 528
+   both ways at once, CPU at most 12 %, 98-100 % offloaded.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3806,6 +3806,23 @@ static int yt921x_isolate(struct yt921x_
+ 	return 0;
+ }
+ 
++/* yt921x-8021q: the CPU ports a user port must not reach, all but its own.
++ * The VLAN table already keeps each tag_8021q VLAN to the port's own CPU
++ * port (yt921x_8021q_vlan_add()); this keeps an FDB hit from sending a
++ * frame of the port to the other conduit, where the tagger would find no
++ * port for it. With the Motorcomm tag every CPU port stays reachable, as
++ * before.
++ */
++static u32 yt921x_8021q_foreign_cpus(struct yt921x_priv *priv, int port)
++{
++	struct dsa_port *dp = dsa_to_port(&priv->ds, port);
++
++	if (!dp->cpu_dp)
++		return 0;
++
++	return priv->cpu_ports_mask & ~BIT(dp->cpu_dp->index);
++}
++
+ /* Make sure to include the CPU port in ports_mask, or your bridge will
+  * not have it.
+  */
+@@ -3839,6 +3856,9 @@ static int yt921x_bridge(struct yt921x_p
+ 			ctrl |= BIT(port);
+ 		else
+ 			ctrl &= ~BIT(port);
++		/* to the other conduit in 8021q mode */
++		if (priv->tag_8021q)
++			ctrl |= yt921x_8021q_foreign_cpus(priv, port);
+ 
+ 		res = yt921x_reg_write(priv, YT921X_PORTn_ISOLATION(port),
+ 				       ctrl);
+@@ -3894,9 +3914,15 @@ yt921x_bridge_join(struct yt921x_priv *p
+  *  - unknown unicast/multicast is flooded inside the VLAN instead of
+  *    trapped, since a trapped frame would need the CPU tag to say where it
+  *    came from;
+- *  - the CPU port takes tagged frames only, may reach every port (the VLAN
+- *    table limits it to the VID's members) and learns, so traffic to the
+- *    router is not flooded to every bridge port.
++ *  - the CPU port takes tagged frames only, may reach every user port (the
++ *    VLAN table limits it to the VID's members) and learns, so traffic to
++ *    the router is not flooded to every bridge port;
++ *  - with two CPU ports (a second, PHY-to-PHY link on an internal port, as
++ *    on the Xiaomi CR8816), each user port reaches its own CPU port only
++ *    and a CPU port no other CPU port, every VLAN has the CPU ports of its
++ *    members only, and a bridge stays on one conduit
++ *    (yt921x_8021q_bridge_conduit_check()); yt921x_dsa_port_change_conduit()
++ *    moves a port.
+  *
+  * First step: standalone ports and VLAN-unaware bridges only. VLAN-aware
+  * bridges and VLAN uppers of a port are refused with -EOPNOTSUPP.
+@@ -3918,8 +3944,12 @@ static int yt921x_8021q_cpu_port_mode(st
+ {
+ 	int res;
+ 
++	/* A CPU port may reach every user port - the VLAN table limits it to
++	 * the VID's members - but no CPU port, itself included: with two
++	 * conduits a frame from one must never come back on the other.
++	 */
+ 	res = yt921x_reg_write(priv, YT921X_PORTn_ISOLATION(port),
+-			       on ? BIT(port) : ~(u32)0);
++			       on ? priv->cpu_ports_mask : ~(u32)0);
+ 	if (res)
+ 		return res;
+ 
+@@ -3948,7 +3978,8 @@ static int yt921x_8021q_cpu_port_mode(st
+ 	 * instance 0 is DISABLED. Frames with the CPU tag bypass it; a plain
+ 	 * VLAN-aware CPU port does not, and the tag_8021q VLANs use
+ 	 * instance 0 (STP_ID 0): without this every frame to and from the
+-	 * CPU is dropped.
++	 * CPU is dropped. Each CPU port's field is saved on its own, so that
++	 * a second CPU port does not overwrite the first one's.
+ 	 */
+ 	if (on) {
+ 		u32 val;
+@@ -3956,13 +3987,15 @@ static int yt921x_8021q_cpu_port_mode(st
+ 		res = yt921x_reg_read(priv, YT921X_STPn(0), &val);
+ 		if (res)
+ 			return res;
+-		priv->tag_8021q_cpu_stp = val & YT921X_STP_PORTn_M(port);
++		priv->tag_8021q_cpu_stp &= ~YT921X_STP_PORTn_M(port);
++		priv->tag_8021q_cpu_stp |= val & YT921X_STP_PORTn_M(port);
+ 	}
+ 
+ 	return yt921x_reg_update_bits(priv, YT921X_STPn(0),
+ 				      YT921X_STP_PORTn_M(port),
+ 				      on ? YT921X_STP_PORTn_FORWARD(port) :
+-					   priv->tag_8021q_cpu_stp);
++					   priv->tag_8021q_cpu_stp &
++					   YT921X_STP_PORTn_M(port));
+ }
+ 
+ static int yt921x_8021q_user_port_mode(struct yt921x_priv *priv, int port,
+@@ -3990,6 +4023,13 @@ static int yt921x_8021q_user_port_mode(s
+ 	if (res)
+ 		return res;
+ 
++	/* Standalone (no bridge across a mode change): its own CPU port only */
++	res = yt921x_reg_update_bits(priv, YT921X_PORTn_ISOLATION(port),
++				     priv->cpu_ports_mask,
++				     yt921x_8021q_foreign_cpus(priv, port));
++	if (res)
++		return res;
++
+ 	return yt921x_vlan_aware_set(priv, port, true);
+ }
+ 
+@@ -4018,7 +4058,7 @@ static int yt921x_8021q_mode(struct yt92
+ 	 */
+ 	ctrl = on ? 0 : YT921X_EXT_CPU_PORT_TAG_EN |
+ 		       YT921X_EXT_CPU_PORT_PORT_EN |
+-		       YT921X_EXT_CPU_PORT_PORT(__ffs(priv->cpu_ports_mask));
++		       YT921X_EXT_CPU_PORT_PORT(priv->ext_cpu_port);
+ 	res = yt921x_reg_write(priv, YT921X_EXT_CPU_PORT, ctrl);
+ 	if (res && on)
+ 		return res;
+@@ -4212,8 +4252,8 @@ yt921x_dsa_tag_8021q_vlan_del(struct dsa
+ 	return res;
+ }
+ 
+-/* A port out of its bridge, in 8021q mode: talks to the CPU only, and the
+- * former bridge mates no longer reach it. Unlike
++/* A port out of its bridge, in 8021q mode: talks to its own CPU port only,
++ * and the former bridge mates no longer reach it. Unlike
+  * yt921x_userport_standalone() it stays VLAN-aware and keeps learning, in
+  * its own tag_8021q VID (yt921x_8021q_standalone_learning()).
+  */
+@@ -4222,7 +4262,8 @@ static int yt921x_8021q_userport_standal
+ 	int res;
+ 
+ 	res = yt921x_reg_write(priv, YT921X_PORTn_ISOLATION(port),
+-			       ~(u32)priv->cpu_ports_mask);
++			       ~(u32)priv->cpu_ports_mask |
++			       yt921x_8021q_foreign_cpus(priv, port));
+ 	if (res)
+ 		return res;
+ 
+@@ -4233,6 +4274,35 @@ static int yt921x_8021q_userport_standal
+ 	return yt921x_isolate(priv, port);
+ }
+ 
++/* yt921x-8021q: a bridge's ports share one conduit. A bridge VLAN spanning
++ * both CPU ports would hand the host each flooded frame twice, once per
++ * conduit, and with the CPU ports learning (yt921x_8021q_cpu_port_mode())
++ * a host-side address learnt on one of them would make the switch drop the
++ * replies of a port whose own CPU port is the other one (port isolation,
++ * yt921x_8021q_foreign_cpus()). Refuse it with a message instead.
++ */
++static int
++yt921x_8021q_bridge_conduit_check(struct dsa_switch *ds, int port,
++				  const struct dsa_port *cpu_dp,
++				  const struct net_device *br,
++				  struct netlink_ext_ack *extack)
++{
++	struct dsa_port *other;
++
++	dsa_switch_for_each_user_port(other, ds) {
++		if (other->index == port ||
++		    dsa_port_bridge_dev_get(other) != br)
++			continue;
++		if (other->cpu_dp != cpu_dp) {
++			NL_SET_ERR_MSG_MOD(extack,
++					   "yt921x-8021q: the ports of a bridge must share one conduit");
++			return -EINVAL;
++		}
++	}
++
++	return 0;
++}
++
+ static int
+ yt921x_8021q_bridge_join(struct dsa_switch *ds, int port,
+ 			 struct dsa_bridge bridge, bool *tx_fwd_offload,
+@@ -4243,6 +4313,12 @@ yt921x_8021q_bridge_join(struct dsa_swit
+ 	u16 vid = dsa_tag_8021q_standalone_vid(dp);
+ 	int res;
+ 
++	/* Normally refused before, in yt921x_dsa_port_prechangeupper() */
++	res = yt921x_8021q_bridge_conduit_check(ds, port, dp->cpu_dp,
++						bridge.dev, extack);
++	if (res)
++		goto undo;
++
+ 	if (br_vlan_enabled(bridge.dev)) {
+ 		NL_SET_ERR_MSG_MOD(extack,
+ 				   "yt921x-8021q: VLAN-aware bridges are not supported yet");
+@@ -4302,6 +4378,105 @@ yt921x_8021q_bridge_leave(struct dsa_swi
+ 	dsa_tag_8021q_bridge_leave(ds, port, bridge);
+ }
+ 
++/* yt921x-8021q: refuse a bridge across both conduits where the error
++ * reaches the user (ip link, netifd), see
++ * yt921x_8021q_bridge_conduit_check().
++ */
++static int
++yt921x_dsa_port_prechangeupper(struct dsa_switch *ds, int port,
++			       struct netdev_notifier_changeupper_info *info)
++{
++	struct yt921x_priv *priv = to_yt921x_priv(ds);
++	struct net_device *upper = info->upper_dev;
++
++	if (!priv->tag_8021q || !info->linking ||
++	    !netif_is_bridge_master(upper))
++		return 0;
++
++	return yt921x_8021q_bridge_conduit_check(ds, port,
++						 dsa_to_port(ds, port)->cpu_dp,
++						 upper, info->info.extack);
++}
++
++/* The DSA core moves a user port to another conduit (netifd's "conduit"
++ * option, "ip link set wan type dsa conduit eth0") after taking it out of
++ * its bridge in the switch; the tag_8021q VLAN follows it
++ * (dsa_tag_8021q_port_post_change_conduit()), the rest is done here.
++ *
++ * tag_yt921x mode: EXT_CPU_PORT names one CPU port, the one the user ports
++ * were given at setup, and only that one adds and parses the Motorcomm
++ * tag. A port on any other CPU port would send and receive untagged
++ * frames the tagger cannot place, so the move is refused; yt921x-8021q
++ * has no such limit.
++ *
++ * yt921x-8021q: the port's own CPU port is the only one it may reach
++ * (yt921x_8021q_foreign_cpus()), and that moves along. A port whose bridge
++ * still has other ports on the old conduit is refused, see
++ * yt921x_8021q_bridge_conduit_check().
++ */
++static int yt921x_8021q_move_cpu(struct yt921x_priv *priv, int port,
++				 int from, int to)
++{
++	int res;
++
++	res = yt921x_reg_update_bits(priv, YT921X_PORTn_ISOLATION(port),
++				     priv->cpu_ports_mask,
++				     priv->cpu_ports_mask & ~BIT(to));
++	if (res)
++		return res;
++
++	return 0;
++}
++
++static int
++yt921x_dsa_port_change_conduit(struct dsa_switch *ds, int port,
++			       struct net_device *conduit,
++			       struct netlink_ext_ack *extack)
++{
++	struct yt921x_priv *priv = to_yt921x_priv(ds);
++	struct dsa_port *dp = dsa_to_port(ds, port);
++	struct dsa_port *cpu_dp = conduit->dsa_ptr;
++	struct net_device *br;
++	int from, to;
++	int res;
++
++	if (netif_is_lag_master(conduit) || !cpu_dp || cpu_dp->ds != ds ||
++	    !dsa_port_is_cpu(cpu_dp)) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x: the conduit must be the netdev of one CPU port of this switch");
++		return -EOPNOTSUPP;
++	}
++
++	from = dp->cpu_dp->index;
++	to = cpu_dp->index;
++	if (from == to)
++		return 0;
++
++	if (!priv->tag_8021q) {
++		if (to == priv->ext_cpu_port)
++			return 0;
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x: the Motorcomm tag works on one CPU port only, switch to yt921x-8021q to use this conduit");
++		return -EOPNOTSUPP;
++	}
++
++	br = netdev_master_upper_dev_get(dp->user);
++	if (br && netif_is_bridge_master(br)) {
++		res = yt921x_8021q_bridge_conduit_check(ds, port, cpu_dp, br,
++							extack);
++		if (res)
++			return res;
++	}
++
++	mutex_lock(&priv->reg_lock);
++	res = yt921x_8021q_move_cpu(priv, port, from, to);
++	if (res)
++		yt921x_8021q_move_cpu(priv, port, to, from);
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
+ /* Called by the DSA core with the conduit down, through
+  * /sys/class/net/<conduit>/dsa/tagging (the NSS init script does this).
+  */
+@@ -4334,6 +4509,19 @@ yt921x_dsa_change_tag_protocol(struct ds
+ 		    (dp->user && netdev_has_any_upper_dev(dp->user)))
+ 			return -EBUSY;
+ 
++	/* The Motorcomm tag serves one CPU port, see
++	 * yt921x_dsa_port_change_conduit()
++	 */
++	dsa_switch_for_each_user_port(dp, ds) {
++		if (!on && dp->cpu_dp->index != priv->ext_cpu_port) {
++			dev_err(ds->dev,
++				"port %d is on CPU port %d, the Motorcomm tag only works on CPU port %d\n",
++				dp->index, dp->cpu_dp->index,
++				priv->ext_cpu_port);
++			return -EBUSY;
++		}
++	}
++
+ 	if (!on) {
+ 		dsa_tag_8021q_unregister(ds);
+ 		priv->tag_8021q = false;
+@@ -5097,6 +5285,27 @@ static int yt921x_port_setup(struct yt92
+ 	return 0;
+ }
+ 
++/* With two CPU ports the default one is a MAC port (SerDes, port 8 or 9):
++ * a CPU port on an internal port is a PHY-to-PHY link (the IPQ5018 GE PHY
++ * behind GMAC0 against PHY4 on the Xiaomi CR8816), a second 1 GbE link,
++ * which the DSA core would otherwise pick as the lower-numbered one and
++ * give every user port to. As qca8k_preferred_default_local_cpu_port()
++ * does for its PHY-to-PHY CPU port. Called before yt921x_dsa_setup(), so
++ * from the port numbers alone.
++ */
++static struct dsa_port *
++yt921x_dsa_preferred_default_local_cpu_port(struct dsa_switch *ds)
++{
++	struct dsa_port *dp;
++
++	dsa_switch_for_each_cpu_port(dp, ds) {
++		if (yt921x_port_is_external(dp->index))
++			return dp;
++	}
++
++	return NULL;
++}
++
+ static enum dsa_tag_protocol
+ yt921x_dsa_get_tag_protocol(struct dsa_switch *ds, int port,
+ 			    enum dsa_tag_protocol m)
+@@ -5332,6 +5541,24 @@ static int yt921x_chip_reset(struct yt92
+ 	return 0;
+ }
+ 
++/* The CPU port that adds and parses the Motorcomm tag. EXT_CPU_PORT names
++ * one port, so it has to be the one the DSA core gave the user ports at
++ * setup (see yt921x_dsa_preferred_default_local_cpu_port()), not just the
++ * lowest-numbered CPU port: with a second CPU link on an internal port
++ * that would be the wrong one.
++ */
++static u8 yt921x_ext_cpu_port(struct yt921x_priv *priv)
++{
++	struct dsa_port *dp;
++
++	dsa_switch_for_each_user_port(dp, &priv->ds) {
++		if (dp->cpu_dp && dp->cpu_dp->ds == &priv->ds)
++			return dp->cpu_dp->index;
++	}
++
++	return __ffs(priv->cpu_ports_mask);
++}
++
+ static int yt921x_chip_setup_dsa(struct yt921x_priv *priv)
+ {
+ 	struct dsa_switch *ds = &priv->ds;
+@@ -5343,9 +5570,10 @@ static int yt921x_chip_setup_dsa(struct
+ 
+ 	/* Enable DSA */
+ 	priv->cpu_ports_mask = dsa_cpu_ports(ds);
++	priv->ext_cpu_port = yt921x_ext_cpu_port(priv);
+ 
+ 	ctrl = YT921X_EXT_CPU_PORT_TAG_EN | YT921X_EXT_CPU_PORT_PORT_EN |
+-	       YT921X_EXT_CPU_PORT_PORT(__ffs(priv->cpu_ports_mask));
++	       YT921X_EXT_CPU_PORT_PORT(priv->ext_cpu_port);
+ 	res = yt921x_reg_write(priv, YT921X_EXT_CPU_PORT, ctrl);
+ 	if (res)
+ 		return res;
+@@ -5646,6 +5874,8 @@ static const struct dsa_switch_ops yt921
+ 	.port_bridge_flags	= yt921x_dsa_port_bridge_flags,
+ 	.port_bridge_leave	= yt921x_dsa_port_bridge_leave,
+ 	.port_bridge_join	= yt921x_dsa_port_bridge_join,
++	.port_prechangeupper	= yt921x_dsa_port_prechangeupper,
++	.port_change_conduit	= yt921x_dsa_port_change_conduit,
+ 	/* mst */
+ 	.port_mst_state_set	= yt921x_dsa_port_mst_state_set,
+ 	.vlan_msti_set		= yt921x_dsa_vlan_msti_set,
+@@ -5659,6 +5889,7 @@ static const struct dsa_switch_ops yt921
+ #endif
+ 	/* port */
+ 	.get_tag_protocol	= yt921x_dsa_get_tag_protocol,
++	.preferred_default_local_cpu_port = yt921x_dsa_preferred_default_local_cpu_port,
+ 	.change_tag_protocol	= yt921x_dsa_change_tag_protocol,
+ 	.tag_8021q_vlan_add	= yt921x_dsa_tag_8021q_vlan_add,
+ 	.tag_8021q_vlan_del	= yt921x_dsa_tag_8021q_vlan_del,
+--- a/drivers/net/dsa/yt921x.h
++++ b/drivers/net/dsa/yt921x.h
+@@ -1079,6 +1079,8 @@ struct yt921x_priv {
+ 	unsigned int port_shape_slot_ns;
+ 	/* cache of dsa_cpu_ports(ds) */
+ 	u16 cpu_ports_mask;
++	/* the CPU port with the Motorcomm tag (EXT_CPU_PORT) */
++	u8 ext_cpu_port;
+ 	unsigned char cycle_ns;
+ 
+ 	/* protect the access to the switch registers */
+@@ -1114,6 +1116,7 @@ struct yt921x_priv {
+ 	bool tag_8021q;
+ 	bool tag_8021q_saved;
+ 	u32 tag_8021q_act_unk[2];
++	/* STPn(0) fields of the CPU ports, each saved on its own */
+ 	u32 tag_8021q_cpu_stp;
+ 	/* the ports whose tag_8021q_egr[] holds what the register had */
+ 	u16 tag_8021q_egr_saved;

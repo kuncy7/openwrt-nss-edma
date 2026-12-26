@@ -4,7 +4,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
 
 --- a/nat46/modules/nat46-core.c
 +++ b/nat46/modules/nat46-core.c
-@@ -209,7 +209,7 @@ static inline void nat46_swap(nat46_xlat
+@@ -216,7 +216,7 @@ static inline void nat46_swap(nat46_xlate_rulepair_t *var1, nat46_xlate_rulepair
  /*
   * Sort rule pairs based on prefix length.
   */
@@ -13,7 +13,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	int i, j;
  	int nelem = nat46->npairs;
  	nat46_xlate_rulepair_t *array = NULL;
-@@ -256,7 +256,7 @@ void nat46_sort_rule_array(nat46_instanc
+@@ -263,7 +263,7 @@ void nat46_sort_rule_array(nat46_instance_t *nat46) {
  	}
  }
  
@@ -22,7 +22,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  {
  	if (rule.style == NAT46_XLATE_RFC6052) {
  		if (!((rule.v6_pref_len == 32) || (rule.v6_pref_len == 40) ||
-@@ -269,7 +269,7 @@ bool nat46_validate_RFC6052_style(nat46_
+@@ -276,7 +276,7 @@ bool nat46_validate_RFC6052_style(nat46_instance_t *nat46, nat46_xlate_rule_t ru
  	return true;
  }
  
@@ -31,7 +31,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  {
  	int psid_len;
  	if (rule.style == NAT46_XLATE_MAP) {
-@@ -296,7 +296,7 @@ bool nat46_validate_MAP_style(nat46_inst
+@@ -303,7 +303,7 @@ bool nat46_validate_MAP_style(nat46_instance_t *nat46, nat46_xlate_rule_t rule)
  	return true;
  }
  
@@ -40,7 +40,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  {
  	if (!nat46_validate_RFC6052_style(nat46, apair->local)) {
  		return -1;
-@@ -999,7 +999,7 @@ static __sum16 csum_ipv6_unmagic(nat46_i
+@@ -1006,7 +1006,7 @@ static __sum16 csum_ipv6_unmagic(nat46_instance_t *nat46, const struct in6_addr
  }
  
  /* Update UDP with incremental checksum */
@@ -49,7 +49,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
      uint32_t sum;
      sum = csum_partial(ip6hdr->saddr.s6_addr16, 2 * sizeof(ip6hdr->saddr), ~csum);
      sum = ((sum >> 16) & 0xffff) + (sum & 0xffff);
-@@ -1008,7 +1008,7 @@ __sum16 csum_ipv6_udp_remagic(struct ipv
+@@ -1015,7 +1015,7 @@ __sum16 csum_ipv6_udp_remagic(struct ipv6hdr *ip6hdr, u32 csum) {
  }
  
  /* Undo the IPv4 pseudoheader inclusion into the checksum */
@@ -58,7 +58,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
                          u32 csum) {
    u32 s;
    uint32_t addr_csum;
-@@ -1049,7 +1049,7 @@ static void *add_offset(void *ptr, u16 o
+@@ -1056,7 +1056,7 @@ static void *add_offset(void *ptr, u16 offset) {
    return (((char *)ptr)+offset);
  }
  
@@ -67,7 +67,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
    *((__be16 *)ip6h) = htons((6 << 12) | (iph->tos << 4));	/* Version, Traffic Class */
    memset(&(ip6h->flow_lbl), 0, sizeof(ip6h->flow_lbl));		/* Flowlabel */
    ip6h->payload_len = htons(ntohs(iph->tot_len) - IPV4HDRSIZE);
-@@ -1104,7 +1104,7 @@ static u16 rechecksum16(void *p, int cou
+@@ -1111,7 +1111,7 @@ static u16 rechecksum16(void *p, int count, u16 csum) {
    return csum;
  }
  
@@ -76,7 +76,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  	int ipair = 0;
  	nat46_xlate_rulepair_t *apair = NULL;
  	uint32_t mask = 0;
-@@ -1567,6 +1567,135 @@ static int ip6_input_not_interested(nat4
+@@ -1583,6 +1583,135 @@ static int ip6_input_not_interested(nat46_instance_t *nat46, struct ipv6hdr *ip6
    return 0;
  }
  
@@ -212,7 +212,7 @@ Signed-off-by: Julius Bairaktaris <julius@bairaktaris.de>
  static uint16_t nat46_fixup_icmp_time_exceeded(nat46_instance_t *nat46, struct iphdr *iph,
  			struct icmphdr *icmph, struct sk_buff *old_skb, uint16_t *sport, uint16_t *dport) {
    /*
-@@ -2187,135 +2316,6 @@ int xlate_4_to_6(struct net_device *dev,
+@@ -2259,135 +2388,6 @@ int xlate_4_to_6(struct net_device *dev, struct iphdr *hdr4, uint16_t sport, uin
  }
  EXPORT_SYMBOL(xlate_4_to_6);
  

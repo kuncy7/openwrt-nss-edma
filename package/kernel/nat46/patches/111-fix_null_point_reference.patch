@@ -14,19 +14,7 @@ Signed-off-by: Pavithra R <pavir@codeaurora.org>
 
 --- a/nat46/modules/nat46-core.c
 +++ b/nat46/modules/nat46-core.c
-@@ -1855,6 +1855,11 @@ int nat46_ipv6_input(struct sk_buff *old
-   int l3_infrag_payload_len = ntohs(ip6h->payload_len);
-   int check_for_l4 = 0;
- 
-+  if (nat46 == NULL) {
-+    printk("nat46:%p skb is dropped for no valid instance found\n", old_skb);
-+    return err;
-+  }
-+
-   nat46debug(4, "nat46_ipv6_input packet");
- 
-   if(ip6_input_not_interested(nat46, ip6h, old_skb)) {
-@@ -2366,6 +2371,11 @@ int nat46_ipv4_input(struct sk_buff *old
+@@ -2447,6 +2447,11 @@ int nat46_ipv4_input(struct sk_buff *old_skb) {
  
    char v6saddr[16], v6daddr[16];
  

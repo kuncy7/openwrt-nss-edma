@@ -1,0 +1,141 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: put VID 0 FDB and MDB entries into the
+ tag_8021q VLAN
+
+Under yt921x-8021q every frame is looked up in a tag_8021q VLAN: a
+standalone port's own, or the VLAN of the VLAN-unaware bridge it is in.
+The FDB and MDB entries such a bridge hands over carry no VID, though -
+the bridge's own and the ports' addresses (host entries on the CPU
+port), "bridge fdb add ... static", the foreign addresses that assisted
+learning installs on the CPU port, and the multicast groups - and the
+driver put them into FID 0, where no lookup ever goes. So host-bound
+unicast that hit no learnt entry was flooded through the bridge, static
+entries did nothing, and MDB entries never matched.
+
+Translate VID 0 to the bridge's tag_8021q VID for a bridge database, and
+to the port's standalone VID for a port database, in port_fdb_add/del
+and port_mdb_add/del, as 761 (qca8k_db_vid) and 0959c (an8855_db_vid)
+do. The DSA core zeroes db.bridge.num without FDB isolation, so the
+bridge number comes from a port in that bridge. Entries with a VID, and
+tag_yt921x mode, are left as they were. <linux/dsa/8021q.h> moves up to
+the other includes, as the helper sits above the 8021q block.
+
+Limitations: "bridge fdb show" reports the translated entries under the
+tag_8021q VID (vlan 3088 and up for a bridge), not under VID 0. LAG
+databases are not translated.
+
+Tested on a Xiaomi CR8816 (YT9215S; wan on eth0 = port 4, lan1-3 in
+br-lan on eth1 = port 8), yt921x-8021q, NSS on unless said otherwise:
+"bridge fdb add 02:00:00:00:00:01 dev lan2 master static" ends up in
+the switch as "vlan 3088 self static", the bridge's tag_8021q VLAN,
+and an MDB entry for 239.1.1.1 on lan1 is accepted ("offload"). The
+entry steers the frames. With a permanent neighbour entry for that
+address, 480 full-size unicast frames sent on lan1 itself, so that
+only the switch's FDB decides where they go (0982), left through lan1
+and lan3 alike without a static entry (hardware TX counters +489 and
++488), through lan3 only with the entry on lan3 (+6 and +483), through
+lan1 only with it on lan1 (+484 and +2), and through both again once
+it was deleted. An entry given VID 1, which is not translated, changed
+nothing (+487 and +482). Sent through br-lan the result was the same.
+A permanent MDB entry steers multicast the same way: with the entry
+on lan3, 240 frames the host sent to the group raised the TX counters
+by 243 on lan3 and by 3 and 2 on lan1 and lan2, and 300 frames a host
+on lan1 sent to it all left through lan3. With multicast_snooping on,
+an IGMP join is entered for the port the tagger hands the frame to,
+not for the one it came in on: a host on lan3 joined, the entry was
+for lan1, and the group went there only. That is the imprecise
+receive side of the tagger, not this patch; snooping is off by
+default.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -9,6 +9,7 @@
+  */
+ 
+ #include <linux/dcbnl.h>
++#include <linux/dsa/8021q.h>
+ #include <linux/dsa/yt922x.h>
+ #include <linux/etherdevice.h>
+ #include <linux/if_bridge.h>
+@@ -3352,6 +3353,35 @@ yt921x_dsa_set_ageing_time(struct dsa_sw
+ 	return res;
+ }
+ 
++/* yt921x-8021q: every lookup happens in a tag_8021q VLAN - the port's own
++ * when standalone, the bridge's in a VLAN-unaware bridge - so an entry the
++ * bridge or the host hands over without a VID has to go there, not into
++ * FID 0, where nothing ever looks. The DSA core zeroes db.bridge.num for a
++ * switch without FDB isolation, so the bridge's number is taken from a
++ * port that is in it. As qca8k_db_vid() and an8855_db_vid() do.
++ */
++static u16 yt921x_8021q_db_vid(struct yt921x_priv *priv, struct dsa_db db,
++			       u16 vid)
++{
++	struct dsa_port *dp;
++
++	if (vid || !priv->tag_8021q)
++		return vid;
++
++	switch (db.type) {
++	case DSA_DB_BRIDGE:
++		dsa_switch_for_each_user_port(dp, &priv->ds) {
++			if (dsa_port_offloads_bridge_dev(dp, db.bridge.dev))
++				return dsa_tag_8021q_bridge_vid(dp->bridge->num);
++		}
++		return vid;
++	case DSA_DB_PORT:
++		return dsa_tag_8021q_standalone_vid(db.dp);
++	default:
++		return vid;
++	}
++}
++
+ static int
+ yt921x_dsa_port_fdb_del(struct dsa_switch *ds, int port,
+ 			const unsigned char *addr, u16 vid, struct dsa_db db)
+@@ -3359,6 +3389,8 @@ yt921x_dsa_port_fdb_del(struct dsa_switc
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	int res;
+ 
++	vid = yt921x_8021q_db_vid(priv, db, vid);
++
+ 	mutex_lock(&priv->reg_lock);
+ 	res = yt921x_fdb_leave(priv, addr, vid, BIT(port));
+ 	mutex_unlock(&priv->reg_lock);
+@@ -3373,6 +3405,8 @@ yt921x_dsa_port_fdb_add(struct dsa_switc
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	int res;
+ 
++	vid = yt921x_8021q_db_vid(priv, db, vid);
++
+ 	mutex_lock(&priv->reg_lock);
+ 	res = yt921x_fdb_join(priv, addr, vid, BIT(port));
+ 	mutex_unlock(&priv->reg_lock);
+@@ -3387,7 +3421,7 @@ yt921x_dsa_port_mdb_del(struct dsa_switc
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	const unsigned char *addr = mdb->addr;
+-	u16 vid = mdb->vid;
++	u16 vid = yt921x_8021q_db_vid(priv, db, mdb->vid);
+ 	int res;
+ 
+ 	mutex_lock(&priv->reg_lock);
+@@ -3404,7 +3438,7 @@ yt921x_dsa_port_mdb_add(struct dsa_switc
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	const unsigned char *addr = mdb->addr;
+-	u16 vid = mdb->vid;
++	u16 vid = yt921x_8021q_db_vid(priv, db, mdb->vid);
+ 	int res;
+ 
+ 	mutex_lock(&priv->reg_lock);
+@@ -3868,7 +3902,6 @@ yt921x_bridge_join(struct yt921x_priv *p
+  * bridges and VLAN uppers of a port are refused with -EOPNOTSUPP.
+  * Port isolation keeps doing the bridge separation as in tag_yt921x mode.
+  */
+-#include <linux/dsa/8021q.h>
+ 
+ #define YT921X_ACT_UNK_ALL_PORTS_M	GENMASK(2 * YT921X_PORT_NUM - 1, 0)
+ 

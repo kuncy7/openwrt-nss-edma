@@ -1,0 +1,41 @@
+From: Dominic Moffat <dom@illysky.com>
+Date: Sat, 26 Dec 2026 19:30:00 +0000
+Subject: [PATCH] ath11k: nss: drop mesh "mpath not found" exception packets
+
+When NSS has no mesh path for a packet it hands it back to the host. The
+driver re-sends it - but only after eth_type_trans() has stripped the
+Ethernet header, so mac80211 reads the start of the IP header as a MAC
+address and learns junk proxy/path entries (40:00:40:06:.. from IPv4,
+60:.. from IPv6). The packet isn't delivered either way, and path
+discovery doesn't rely on it (NSS signals the missing path separately).
+I had success just dropping the packet instead.
+
+We came across this while investigating the mesh-forwarding bug (#119).
+
+Tested on a Deco X55 v1 three-node mesh: before, nodes filled up with
+40:00:40:06:xx junk entries; after, none appear. (Same fix nanotech17's
+tree carries: https://github.com/nanotech17/openwrt-qualcommax-nss)
+
+Signed-off-by: Dominic Moffat <dom@illysky.com>
+---
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -2209,9 +2209,15 @@
+ 		case NSS_WIFI_MESH_ENCAP_EXT_DATA_PKT_TYPE_MPATH_NOT_FOUND_EXC:
+ 			ath11k_dbg_dump(ab, ATH11K_DBG_DP_RX, "", "msdu from nss ext_data for mpath not found : ",
+ 					skb->data, skb->len);
+-			skb->protocol = eth_type_trans(skb, dev);
+-			skb_reset_network_header(skb);
+-			dev_queue_xmit(skb);
++			/* Drop the packet. Re-sending it after eth_type_trans() hands
++			 * mac80211 an skb without its Ethernet header, so bytes of the
++			 * IP header are taken as the addresses: bogus mesh paths and
++			 * proxy entries (40:00:40:06:.. from IPv4, 60:0x:.. from IPv6)
++			 * are learned and the packet is not delivered anyway. Path
++			 * discovery does not depend on it: NSS reports
++			 * NSS_WIFI_MESH_MSG_PATH_NOT_FOUND separately.
++			 */
++			dev_kfree_skb_any(skb);
+ 		break;
+ 		default:
+ 			ath11k_warn(ab, "unknown packet type received in mesh obj ext data %d",

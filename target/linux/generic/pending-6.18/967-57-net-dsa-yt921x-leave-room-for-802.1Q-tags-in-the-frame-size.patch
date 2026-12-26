@@ -1,0 +1,54 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: leave room for 802.1Q tags in the frame
+ size
+
+The per-port frame size limit (MACn_FRAME) is set to MTU + ETH_HLEN +
+ETH_FCS_LEN, 1518 bytes at MTU 1500, so a full-size frame that carries
+an 802.1Q tag (1522 bytes) is dropped. Measured on a Xiaomi CR8816
+(YT9215S) under yt921x-8021q, with lan3.35 at MTU 1500 against a peer
+that tags VID 35: pings passed up to a 1514-byte frame (without FCS)
+and failed from 1515, while untagged full-size frames passed. Every
+802.1Q upper (wan.35 for a PPPoE ISP that wants tagged frames, an IPTV
+VLAN) and every tagged member of a VLAN-aware bridge loses its
+full-size frames that way, without a word.
+
+Leave room for two 802.1Q tags on a user port: one for an upper or a
+VLAN-aware bridge, and a second for QinQ (wan.20.30) or a
+customer-tagged frame through a VLAN-unaware bridge, as 0959f does for
+the AN8855. On the CPU port the Motorcomm tag (8 bytes) or the
+tag_8021q one (4) takes the place of the first. Do it in either tag
+mode, since the NSS bring-up changes the tagger at run time and the
+register is only rewritten on an MTU change. The register is a filter
+only (the frame size is the maximum after reset), so the extra room
+costs nothing; at the largest MTU the CPU port is clamped to the
+hardware maximum.
+
+With this patch on the same unit, lan3.35's pings pass at 1472 bytes
+(1518-byte tagged frames) and lan3's RxBadBytes, which grew with every
+dropped reply before, stays at 0; VID 10 tagged through a VLAN-aware
+br-lan passes 1472 bytes too.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -1297,9 +1297,17 @@ yt921x_dsa_port_change_mtu(struct dsa_sw
+ 	int frame_size;
+ 	int res;
+ 
+-	frame_size = new_mtu + ETH_HLEN + ETH_FCS_LEN;
++	/* Room for 802.1Q tags on top of the MTU: one for an 802.1Q upper
++	 * or a VLAN-aware bridge, and a second for QinQ (wan.20.30) or a
++	 * customer-tagged frame through a VLAN-unaware bridge. On the CPU
++	 * port the Motorcomm tag (or the tag_8021q one) takes the place of
++	 * the first. In either tag mode, since the tagger changes at run
++	 * time without this being rewritten.
++	 */
++	frame_size = new_mtu + ETH_HLEN + 2 * VLAN_HLEN + ETH_FCS_LEN;
+ 	if (dsa_port_is_cpu(dp))
+-		frame_size += YT921X_TAG_LEN;
++		frame_size += YT921X_TAG_LEN - VLAN_HLEN;
++	frame_size = min(frame_size, YT921X_FRAME_SIZE_MAX);
+ 
+ 	mutex_lock(&priv->reg_lock);
+ 	res = yt921x_reg_update_bits(priv, YT921X_MACn_FRAME(port),

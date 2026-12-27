@@ -1,0 +1,35 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: reset the bridge attributes when joining fails
+ on them
+
+dsa_port_bridge_join() applies the bridge's attributes last
+(dsa_port_switchdev_sync_attrs()). If that fails after VLAN filtering
+was turned on, the port leaves the bridge again, but dp->vlan_filtering
+stays true. On the next join the core sees no change and does not call
+port_vlan_filtering(), so the driver leaves the port VLAN-unaware in a
+VLAN-aware bridge. On a CR8816, with the write of the ageing time failing
+once on a join, lan3 joined the next time without an error, was in no
+VLAN of the bridge and passed no traffic.
+
+Undo the attributes there as dsa_port_bridge_leave() does.
+With each of the 41 register accesses of such a join failing in turn, the
+next join worked every time.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/port.c
++++ b/net/dsa/port.c
+@@ -537,6 +537,13 @@ out_rollback_unoffload:
+ 					&dsa_user_switchdev_notifier,
+ 					&dsa_user_switchdev_blocking_notifier);
+ 	dsa_flush_workqueue();
++	dsa_port_bridge_destroy(dp, br);
++	dsa_broadcast(DSA_NOTIFIER_BRIDGE_LEAVE, &info);
++	/* Some of the attributes may have been applied. With dp->vlan_filtering
++	 * left on, the driver would not hear of it on the next join.
++	 */
++	dsa_port_switchdev_unsync_attrs(dp, info.bridge);
++	return err;
+ out_rollback_unbridge:
+ 	dsa_port_bridge_destroy(dp, br);
+ 	dsa_broadcast(DSA_NOTIFIER_BRIDGE_LEAVE, &info);

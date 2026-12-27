@@ -1,0 +1,578 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: make MST usable
+
+"ip link set br-lan type bridge mst_enabled 1" fails with "Hardware does
+not support MST": the driver has port_mst_state_set and vlan_msti_set,
+but dsa_port_supports_mst() wants port_vlan_fast_age as well. Mainline
+(drivers/net/dsa/motorcomm, 7.4-rc6) is the same. So nothing below has
+ever run.
+
+Add port_vlan_fast_age, a flush of the dynamic entries of one port and
+one VID, for which yt921x_fdb_flush_raw() already has the code.
+
+yt921x_dsa_vlan_msti_set() refused MSTI 0, so a VLAN once mapped to
+another instance could not go back. Allow it.
+
+Nor did anything keep the switch in step with the bridge when VLANs come
+and go:
+
+ - The STP_ID in the VLAN entry outlives the VLAN. A VLAN deleted while
+   in MSTI 1 and made anew is in MSTI 0 for the bridge, which does not
+   announce that, and still in MSTI 1 for the switch. Ask the bridge
+   for the MSTI each time a port is made a member. For a tag_8021q
+   VLAN it is 0.
+ - Under the Motorcomm tag an 802.1Q upper may have the VID of a VLAN
+   of another port's VLAN-aware bridge (the DSA core refuses it on the
+   port's own bridge only), and the switch has one entry for both.
+   The VLAN stays in the instance the bridge has it in, and the
+   upper's port forwards there. yt921x-8021q mode refuses a VID with
+   two owners.
+ - The port states of an instance outlive its use too. The bridge starts
+   a port in an instance new to it as disabled when a VLAN is moved
+   there, or with the port's own state when the port joins a VLAN that
+   is there already, again without announcing either. Write the same
+   into the switch.
+ - "Disabled" did not block: with YT921X_STP_PORTn_DISABLED in an
+   instance, a YT9215S goes on forwarding between the user ports
+   (300 broadcasts into lan3, in that state, all left through lan1;
+   none with BLOCKING or LEARNING). Use BLOCKING, as mv88e6xxx does.
+   Instance 0 is left as it was.
+
+In yt921x-8021q mode the VLANs of a bridge that does not filter are not
+in the switch, and the VID may be that of an 802.1Q upper or a tag_8021q
+one. vlan_msti_set leaves the VLAN entry alone then; the MSTI is picked up
+when the VLAN is installed.
+
+When a port joins a bridge the MSTIs are replayed before the bridge has
+set up the VLANs of the port, and br_mst_get_state() dereferences a NULL
+pointer then; vlan_msti_set asks only for ports that have the VLAN.
+
+In yt921x-8021q mode the tagger does not know which port a frame in a
+VLAN of a VLAN-aware bridge came in on, and hands it to the first port
+of the bridge that has the VLAN. With MST that port may be blocked in
+the instance of the VLAN, and the bridge drops the frame although it
+came in on a port that forwards. Keep the MSTI of each VID and the
+ports that learn or forward in each MSTI in ds->tagger_data, written
+by the driver where it writes the registers and read by the tagger
+without a lock, and let the tagger take a port that does. A VLAN in
+MSTI 0 is left to dsa_find_designated_vlan_aware_bridge_port_by_vid(),
+which goes by the state in the CST. The bridge still learns the sender
+on the port the frame was handed to, as without MST.
+
+Tested on a CR8816 under both taggers: MST on, VLAN 10 moved to MSTI 1
+and back, lan3 blocked there while VLAN 1 goes on, the VLAN deleted and
+made anew, ports leaving and joining; VLAN 10 in MSTI 1 and VLAN 20 in
+MSTI 2, with lan1 blocked in one and lan3 in the other, either way
+round: a host on lan3 is reached in the VLAN in which lan3 forwards and
+not in the other. Under yt921x-8021q, with lan1 blocked and lan3
+forwarding in MSTI 1, a host on lan3 answers; it did not while the
+tagger went by the first port alone. Under the Motorcomm tag, with
+VLAN 10 of br-lan in MSTI 1, lan3 blocked there and lan2 in a second
+bridge, adding lan2.10 leaves the STP_ID at 1 and 300 broadcasts into
+lan3 stay out of lan1; with MSTI 0 written for the upper they all left
+through lan1. Not tested: mstpd, LAG.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -10,6 +10,7 @@
+ 
+ #include <linux/dcbnl.h>
+ #include <linux/dsa/8021q.h>
++#include <linux/dsa/yt921x.h>
+ #include <linux/dsa/yt922x.h>
+ #include <linux/etherdevice.h>
+ #include <linux/if_bridge.h>
+@@ -3336,6 +3337,22 @@ static void yt921x_dsa_port_fast_age(str
+ 			port, res);
+ }
+ 
++/* Dynamic entries of one VLAN on one port. The switch learns and looks up by
++ * the VID, whatever FID the VLAN entry has (YT921X_VLAN_CTRLab_FID).
++ */
++static int
++yt921x_dsa_port_vlan_fast_age(struct dsa_switch *ds, int port, u16 vid)
++{
++	struct yt921x_priv *priv = to_yt921x_priv(ds);
++	int res;
++
++	mutex_lock(&priv->reg_lock);
++	res = yt921x_fdb_flush_raw(priv, BIT(port), vid, false);
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
+ static int
+ yt921x_dsa_set_ageing_time(struct dsa_switch *ds, unsigned int msecs)
+ {
+@@ -3539,6 +3556,150 @@ static int yt921x_vlan_del(struct yt921x
+ 	return yt921x_reg64_clear_bits(priv, YT921X_VLANn_CTRL(vid), masks);
+ }
+ 
++/* The tagger's copy of the MST state, NULL under the Motorcomm tag, which
++ * names the port a frame came in on
++ */
++static struct yt921x_8021q_tagger_data *
++yt921x_8021q_tagger_data(struct yt921x_priv *priv)
++{
++	static_assert(YT921X_8021Q_MSTI_NUM == YT921X_MSTI_NUM);
++
++	return priv->tag_8021q ? priv->ds.tagger_data : NULL;
++}
++
++/* The bridge starts a port in a new MSTI as disabled while the port itself is
++ * up. With YT921X_STP_PORTn_DISABLED the switch goes on forwarding between
++ * such ports, so block them, as mv88e6xxx does.
++ */
++static int
++yt921x_mst_state_write(struct yt921x_priv *priv, int port, u16 msti, u8 state)
++{
++	struct yt921x_8021q_tagger_data *tagger_data;
++	u32 ctrl;
++	int res;
++
++	switch (state) {
++	case BR_STATE_LISTENING:
++	case BR_STATE_LEARNING:
++		ctrl = YT921X_STP_PORTn_LEARNING(port);
++		break;
++	case BR_STATE_FORWARDING:
++	default:
++		ctrl = YT921X_STP_PORTn_FORWARD(port);
++		break;
++	case BR_STATE_DISABLED:
++	case BR_STATE_BLOCKING:
++		ctrl = YT921X_STP_PORTn_BLOCKING(port);
++		break;
++	}
++
++	res = yt921x_reg_update_bits(priv, YT921X_STPn(msti),
++				     YT921X_STP_PORTn_M(port), ctrl);
++	if (res)
++		return res;
++
++	tagger_data = yt921x_8021q_tagger_data(priv);
++	if (tagger_data) {
++		u16 ports = tagger_data->msti_rx_ports[msti] & ~BIT(port);
++
++		if (state == BR_STATE_LEARNING || state == BR_STATE_FORWARDING)
++			ports |= BIT(port);
++		WRITE_ONCE(tagger_data->msti_rx_ports[msti], ports);
++	}
++
++	return 0;
++}
++
++/* The MSTI of VLAN @vid in bridge @br, 0 without MST. The STP_ID in the VLAN
++ * entry outlives the VLAN, and the bridge does not announce that a new VLAN
++ * starts out in MSTI 0, nor repeats the MSTI for a port that joins the VLAN
++ * later, so whoever makes a port a member asks the bridge. Under RTNL, as
++ * all VLAN changes are.
++ */
++static u16 yt921x_vlan_msti(const struct net_device *br, u16 vid)
++{
++	if (!br || !br_mst_enabled(br))
++		return 0;
++
++	for (u16 msti = 1; msti < YT921X_MSTI_NUM; msti++) {
++		DECLARE_BITMAP(vids, VLAN_N_VID) = { 0 };
++
++		if (br_mst_get_info(br, msti, vids))
++			break;
++		if (test_bit(vid, vids))
++			return msti;
++	}
++
++	return 0;
++}
++
++static int yt921x_vlan_msti_write(struct yt921x_priv *priv, u16 vid, u16 msti)
++{
++	u32 masks[2] = { 0, YT921X_VLAN_CTRLb_STP_ID_M };
++	u32 ctrls[2] = { 0, YT921X_VLAN_CTRLb_STP_ID(msti) };
++	struct yt921x_8021q_tagger_data *tagger_data;
++	int res;
++
++	res = yt921x_reg64_update_bits(priv, YT921X_VLANn_CTRL(vid),
++				       masks, ctrls);
++	if (res)
++		return res;
++
++	tagger_data = yt921x_8021q_tagger_data(priv);
++	if (tagger_data)
++		/* after the ports of the MSTI, see the tagger */
++		smp_store_release(&tagger_data->vid_msti[vid], msti);
++
++	return 0;
++}
++
++/* An 802.1Q upper of @port under the Motorcomm tag. The VID may also be a
++ * VLAN of another port's VLAN-aware bridge, and the switch has one entry for
++ * both: leave the VLAN in the instance the bridge has it in, and let @port
++ * forward there, as the upper is in no spanning tree of its own.
++ */
++static int
++yt921x_upper_msti_sync(struct yt921x_priv *priv, int port, u16 vid, u8 state)
++{
++	struct net_device *bdev, *own;
++	struct dsa_port *dp;
++	u16 msti;
++
++	own = dsa_port_bridge_dev_get(dsa_to_port(&priv->ds, port));
++	dsa_switch_for_each_user_port(dp, &priv->ds) {
++		bdev = dsa_port_bridge_dev_get(dp);
++		msti = yt921x_vlan_msti(bdev, vid);
++		if (!msti)
++			continue;
++		if (bdev == own)
++			return 0;
++
++		return yt921x_mst_state_write(priv, port, msti, state);
++	}
++
++	return yt921x_vlan_msti_write(priv, vid, 0);
++}
++
++/* Give @port the state the bridge has for it in @msti. If none of its VLANs
++ * is in there yet the bridge takes @dflt for the first one without telling,
++ * while the register still has whatever the last user of the MSTI left.
++ */
++static int yt921x_msti_port_sync(struct yt921x_priv *priv, int port, u16 msti,
++				 u8 dflt)
++{
++	struct dsa_port *dp = dsa_to_port(&priv->ds, port);
++	struct net_device *brport = dsa_port_to_bridge_port(dp);
++	u8 state;
++
++	if (!msti || !brport)
++		return 0;
++
++	if (br_mst_get_state(brport, msti, &state))
++		state = dflt;
++
++	return yt921x_mst_state_write(priv, port, msti, state);
++}
++
+ static int
+ yt921x_vlan_add(struct yt921x_priv *priv, int port, u16 vid, bool untagged)
+ {
+@@ -3581,6 +3742,11 @@ yt921x_8021q_vlan_rmw(struct yt921x_priv
+ 	ctrls[0] |= YT921X_VLAN_CTRLa_PORTS(members);
+ 	ctrls[1] &= ~YT921X_VLAN_CTRLb_UNTAG_PORTS_M;
+ 	ctrls[1] |= YT921X_VLAN_CTRLb_UNTAG_PORTS(untag);
++	/* tag_8021q VLANs are in instance 0, whatever a bridge had used the
++	 * VID for before
++	 */
++	if (vid_is_dsa_8021q(vid))
++		ctrls[1] &= ~YT921X_VLAN_CTRLb_STP_ID_M;
+ 
+ 	return yt921x_reg64_write(priv, YT921X_VLANn_CTRL(vid), ctrls);
+ }
+@@ -3664,7 +3830,7 @@ yt921x_pvid_set(struct yt921x_priv *priv
+  * refused if one of them is taken by then.
+  *
+  * yt921x_8021q_vlan_sync() writes the VLAN table entry of such a VID from
+- * that state, whole: who is a member and who is untagged.
++ * that state, whole: who is a member, who is untagged, and the MST instance.
+  */
+ static int yt921x_8021q_vlan_sync(struct yt921x_priv *priv, u16 vid)
+ {
+@@ -3672,6 +3838,8 @@ static int yt921x_8021q_vlan_sync(struct
+ 	struct dsa_port *dp;
+ 	u16 members = 0;
+ 	u16 untag = 0;
++	u16 msti = 0;
++	int res;
+ 
+ 	if (!vid || vid_is_dsa_8021q(vid))
+ 		return 0;
+@@ -3685,11 +3853,26 @@ static int yt921x_8021q_vlan_sync(struct
+ 		if (!upper && !bridge)
+ 			continue;
+ 
++		if (bridge) {
++			/* one bridge only, see yt921x_8021q_vid_check() */
++			if (!members)
++				msti = yt921x_vlan_msti(dsa_port_bridge_dev_get(dp),
++							vid);
++			res = yt921x_msti_port_sync(priv, port, msti,
++						    dp->stp_state);
++			if (res)
++				return res;
++		}
++
+ 		members |= BIT(port) | BIT(dp->cpu_dp->index);
+ 		if (!upper && test_bit(vid, priv->tag_8021q_br_untagged[port]))
+ 			untag |= BIT(port);
+ 	}
+ 
++	res = yt921x_vlan_msti_write(priv, vid, msti);
++	if (res)
++		return res;
++
+ 	return yt921x_8021q_vlan_rmw(priv, vid, all, members, all, untag);
+ }
+ 
+@@ -4072,13 +4255,28 @@ yt921x_dsa_port_vlan_add(struct dsa_swit
+ 	do {
+ 		struct dsa_port *dp = dsa_to_port(ds, port);
+ 		struct net_device *bdev;
++		u16 msti;
++
++		bdev = dsa_port_bridge_dev_get(dp);
++		/* an 802.1Q upper comes without orig_dev */
++		if (vlan->obj.orig_dev) {
++			msti = yt921x_vlan_msti(bdev, vid);
++			res = yt921x_msti_port_sync(priv, port, msti,
++						    dp->stp_state);
++			if (!res)
++				res = yt921x_vlan_msti_write(priv, vid, msti);
++		} else {
++			res = yt921x_upper_msti_sync(priv, port, vid,
++						     dp->stp_state);
++		}
++		if (res)
++			break;
+ 
+ 		res = yt921x_vlan_add(priv, port, vid,
+ 				      vlan->flags & BRIDGE_VLAN_INFO_UNTAGGED);
+ 		if (res)
+ 			break;
+ 
+-		bdev = dsa_port_bridge_dev_get(dp);
+ 		if (bdev) {
+ 			if (vlan->flags & BRIDGE_VLAN_INFO_PVID) {
+ 				res = yt921x_pvid_set(priv, port, vid);
+@@ -5176,57 +5374,77 @@ yt921x_dsa_port_mst_state_set(struct dsa
+ 			      const struct switchdev_mst_state *st)
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+-	u32 mask;
+-	u32 ctrl;
+ 	int res;
+ 
+-	mask = YT921X_STP_PORTn_M(port);
+-	switch (st->state) {
+-	case BR_STATE_DISABLED:
+-		ctrl = YT921X_STP_PORTn_DISABLED(port);
+-		break;
+-	case BR_STATE_LISTENING:
+-	case BR_STATE_LEARNING:
+-		ctrl = YT921X_STP_PORTn_LEARNING(port);
+-		break;
+-	case BR_STATE_FORWARDING:
+-	default:
+-		ctrl = YT921X_STP_PORTn_FORWARD(port);
+-		break;
+-	case BR_STATE_BLOCKING:
+-		ctrl = YT921X_STP_PORTn_BLOCKING(port);
+-		break;
+-	}
++	if (st->msti >= YT921X_MSTI_NUM)
++		return -EINVAL;
+ 
+ 	mutex_lock(&priv->reg_lock);
+-	res = yt921x_reg_update_bits(priv, YT921X_STPn(st->msti), mask, ctrl);
++	res = yt921x_mst_state_write(priv, port, st->msti, st->state);
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+ }
+ 
++/* Is VLAN @vid of bridge @br in the switch? In yt921x-8021q mode only while
++ * the bridge filters VLANs: before that the VID may be an 802.1Q upper's or a
++ * tag_8021q one, whose entry is none of the bridge's business.
++ */
++static bool yt921x_bridge_vlan_offloaded(struct yt921x_priv *priv,
++					 const struct net_device *br, u16 vid)
++{
++	struct dsa_port *dp;
++
++	if (!priv->tag_8021q)
++		return true;
++
++	dsa_switch_for_each_bridge_member(dp, &priv->ds, br)
++		if (test_bit(dp->index, &priv->tag_8021q_filtering) &&
++		    test_bit(vid, priv->tag_8021q_br_vlans[dp->index]))
++			return true;
++
++	return false;
++}
++
+ static int
+ yt921x_dsa_vlan_msti_set(struct dsa_switch *ds, struct dsa_bridge bridge,
+ 			 const struct switchdev_vlan_msti *msti)
+ {
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+-	u32 masks[2];
+-	u32 ctrls[2];
+-	int res;
++	struct dsa_port *dp;
++	int res = 0;
+ 
+ 	if (!msti->vid)
+ 		return -EINVAL;
+-	if (!msti->msti || msti->msti >= YT921X_MSTI_NUM)
++	/* MSTI 0, the CST, is where every VLAN starts and may go back to */
++	if (msti->msti >= YT921X_MSTI_NUM)
+ 		return -EINVAL;
+ 
+-	masks[0] = 0;
+-	ctrls[0] = 0;
+-	masks[1] = YT921X_VLAN_CTRLb_STP_ID_M;
+-	ctrls[1] = YT921X_VLAN_CTRLb_STP_ID(msti->msti);
+-
+ 	mutex_lock(&priv->reg_lock);
+-	res = yt921x_reg64_update_bits(priv, YT921X_VLANn_CTRL(msti->vid),
+-				       masks, ctrls);
++	/* Otherwise port_vlan_add takes the MSTI from the bridge later */
++	if (!yt921x_bridge_vlan_offloaded(priv, bridge.dev, msti->vid))
++		goto out;
++
++	/* A port without another VLAN in the new MSTI starts there disabled.
++	 * Leave out the ports that are not in the VLAN: a port that is just
++	 * joining the bridge gets here before the bridge has set up its VLANs,
++	 * and br_mst_get_state() does not stand that.
++	 */
++	dsa_switch_for_each_bridge_member(dp, ds, bridge.dev) {
++		struct bridge_vlan_info vinfo;
++
++		if (br_vlan_get_info(dsa_port_to_bridge_port(dp), msti->vid,
++				     &vinfo))
++			continue;
++
++		res = yt921x_msti_port_sync(priv, dp->index, msti->msti,
++					    BR_STATE_DISABLED);
++		if (res)
++			goto out;
++	}
++
++	res = yt921x_vlan_msti_write(priv, msti->vid, msti->msti);
++out:
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+@@ -6335,6 +6553,7 @@ static const struct dsa_switch_ops yt921
+ 	/* fdb */
+ 	.port_fdb_dump		= yt921x_dsa_port_fdb_dump,
+ 	.port_fast_age		= yt921x_dsa_port_fast_age,
++	.port_vlan_fast_age	= yt921x_dsa_port_vlan_fast_age,
+ 	.set_ageing_time	= yt921x_dsa_set_ageing_time,
+ 	.port_fdb_del		= yt921x_dsa_port_fdb_del,
+ 	.port_fdb_add		= yt921x_dsa_port_fdb_add,
+--- /dev/null
++++ b/include/linux/dsa/yt921x.h
+@@ -0,0 +1,21 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef _LINUX_DSA_YT921X_H
++#define _LINUX_DSA_YT921X_H
++
++#include <linux/if_vlan.h>
++#include <linux/types.h>
++
++#define YT921X_8021Q_MSTI_NUM	16
++
++/* yt921x-8021q: what the tagger needs to find a port that receives in a VLAN
++ * of a VLAN-aware bridge with MST. Written by the switch driver under RTNL,
++ * read by the tagger without a lock; an MSTI is announced for a VLAN after
++ * the ports of that MSTI.
++ */
++struct yt921x_8021q_tagger_data {
++	/* ports learning or forwarding in the MSTI; unused for MSTI 0 */
++	u16 msti_rx_ports[YT921X_8021Q_MSTI_NUM];
++	u8 vid_msti[VLAN_N_VID];
++};
++
++#endif
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -14,6 +14,7 @@
+  * drivers/net/dsa/yt921x.c).
+  */
+ #include <linux/dsa/8021q.h>
++#include <linux/dsa/yt921x.h>
+ #include <linux/etherdevice.h>
+ #include <linux/if_bridge.h>
+ #include <linux/if_vlan.h>
+@@ -138,6 +139,60 @@ static struct net_device *yt921x_8021q_f
+ 	return NULL;
+ }
+ 
++/* A port of a VLAN-aware bridge that has the VLAN, to hand a frame received in
++ * it to. The bridge drops the frame if that port is blocked, so with the VLAN
++ * in an MST instance other than the CST take one that is not blocked there;
++ * its state in the CST says nothing about this VLAN then.
++ */
++static struct net_device *yt921x_8021q_find_bridge_port(struct net_device *conduit,
++							u16 vid)
++{
++	struct dsa_port *cpu_dp = conduit->dsa_ptr;
++	struct yt921x_8021q_tagger_data *tagger_data = cpu_dp->ds->tagger_data;
++	struct bridge_vlan_info vinfo;
++	struct dsa_port *dp;
++	u16 ports;
++	u8 msti;
++
++	/* pairs with yt921x_vlan_msti_write() */
++	msti = tagger_data ? smp_load_acquire(&tagger_data->vid_msti[vid]) : 0;
++	if (!msti)
++		goto cst;
++
++	ports = READ_ONCE(tagger_data->msti_rx_ports[msti]);
++	dsa_switch_for_each_user_port(dp, cpu_dp->ds) {
++		if (!(ports & BIT(dp->index)) || dp->cpu_dp != cpu_dp ||
++		    !dp->bridge || !dsa_port_is_vlan_filtering(dp) ||
++		    dp->stp_state == BR_STATE_DISABLED)
++			continue;
++
++		if (!br_vlan_get_info_rcu(dp->user, vid, &vinfo))
++			return dp->user;
++	}
++
++cst:
++	return dsa_find_designated_vlan_aware_bridge_port_by_vid(conduit, vid);
++}
++
++static int yt921x_8021q_connect(struct dsa_switch *ds)
++{
++	struct yt921x_8021q_tagger_data *tagger_data;
++
++	tagger_data = kzalloc(sizeof(*tagger_data), GFP_KERNEL);
++	if (!tagger_data)
++		return -ENOMEM;
++
++	ds->tagger_data = tagger_data;
++
++	return 0;
++}
++
++static void yt921x_8021q_disconnect(struct dsa_switch *ds)
++{
++	kfree(ds->tagger_data);
++	ds->tagger_data = NULL;
++}
++
+ static struct sk_buff *yt921x_8021q_rcv(struct sk_buff *skb,
+ 					struct net_device *netdev)
+ {
+@@ -162,8 +217,7 @@ static struct sk_buff *yt921x_8021q_rcv(
+ 		skb->dev = yt921x_8021q_find_vlan_upper(netdev, skb->vlan_proto,
+ 							vid);
+ 		if (!skb->dev)
+-			skb->dev = dsa_find_designated_vlan_aware_bridge_port_by_vid(netdev,
+-										      vid);
++			skb->dev = yt921x_8021q_find_bridge_port(netdev, vid);
+ 	} else {
+ 		skb->dev = dsa_tag_8021q_find_user(netdev, src_port, switch_id,
+ 						   vid, vbid);
+@@ -186,6 +240,8 @@ static const struct dsa_device_ops yt921
+ 	.proto			= DSA_TAG_PROTO_YT921X_8021Q,
+ 	.xmit			= yt921x_8021q_xmit,
+ 	.rcv			= yt921x_8021q_rcv,
++	.connect		= yt921x_8021q_connect,
++	.disconnect		= yt921x_8021q_disconnect,
+ 	.needed_headroom	= VLAN_HLEN,
+ 	.promisc_on_conduit	= true,
+ };

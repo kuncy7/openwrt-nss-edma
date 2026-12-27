@@ -1,0 +1,42 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: move a user port's promiscuity to its new
+ conduit
+
+dsa_user_change_rx_flags() passes IFF_PROMISC and IFF_ALLMULTI of a user
+port on to its conduit. When the port changes its conduit the counts stay
+with the old one, and are taken back from the new one later. On a
+CR8816:
+
+  ip link set lan3 promisc on; ip link set lan3 allmulticast on
+  ip link set lan3 type dsa conduit eth0
+  ip link set lan3 promisc off; ip link set lan3 allmulticast off
+
+left eth1 with one too many of each and eth0 at -1 (4294967295), that is
+promiscuous for good, until the opposite happens to it.
+
+Move them along with the port. The same commands now leave both conduits
+as they were.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/user.c
++++ b/net/dsa/user.c
+@@ -2970,6 +2970,18 @@ int dsa_user_change_conduit(struct net_d
+ 	if (err)
+ 		goto out_revert_conduit_link;
+ 
++	/* dsa_user_change_rx_flags() has passed the port's flags on to the old
++	 * conduit and will take them back from the new one
++	 */
++	if (dev->flags & IFF_ALLMULTI) {
++		dev_set_allmulti(conduit, 1);
++		dev_set_allmulti(old_conduit, -1);
++	}
++	if (dev->flags & IFF_PROMISC) {
++		dev_set_promiscuity(conduit, 1);
++		dev_set_promiscuity(old_conduit, -1);
++	}
++
+ 	/* Update the MTU of the new CPU port through cross-chip notifiers */
+ 	err = dsa_user_change_mtu(dev, dev->mtu);
+ 	if (err && err != -EOPNOTSUPP) {

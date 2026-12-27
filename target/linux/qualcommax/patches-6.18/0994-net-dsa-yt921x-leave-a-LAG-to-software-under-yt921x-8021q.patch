@@ -1,0 +1,174 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: leave a LAG to software under yt921x-8021q
+
+A frame that goes to a port of a hardware LAG leaves through the member
+the switch picks by its hash. Only the Motorcomm tag overrides that. In
+yt921x-8021q mode the host names a port by the port's VLAN, and the hash
+comes after the VLAN: on a CR8816 with lan1 and lan2 in a bond, all the
+LACPDUs of lan1 left through lan2, and half of what the host sent on lan1
+with the bond out of the bridge. An ACL redirect to the port does not
+change it. On receive, a frame in the bridge's VLAN was credited to the
+first member; while that was down or a backup, the bond dropped it, and
+ports outside the bond lost the router as well.
+
+Do not offload a LAG in this mode. DSA then leaves the members standalone
+and the bonding or team driver does the work, with the exact port in both
+directions.
+
+VLANs on top of the LAG are on all its members, while this mode has a VID
+on one port only, and the driver does not hear of those of a VLAN-aware
+bridge the LAG is in. Let a member take tagged frames for untagged ones,
+so that they reach the host with their tag inside the tag_8021q one, and
+keep such VIDs out of the switch.
+
+Traffic between the LAG and the other ports takes the CPU now. With the
+Motorcomm tag a LAG is offloaded as before. The tagger cannot change while
+a port is in a LAG, as with a bridge; say so in the log.
+
+On a CR8816 with lan1 and lan2 in an 802.3ad bond against a Mac, the bond
+in br-lan and a host on lan3: both members negotiate; with each member
+taken down and brought back once, at most 9 of 620 pings sent every 0.1 s
+are lost in any direction; one TCP flow between the bond and lan3 does 812
+and 874 Mbit/s at about half of the CPU. The NSS firmware does not
+accelerate what goes through the bond.
+
+Tagged frames were tried with lan1 alone in an active-backup bond and
+VLAN 20 on top of it, outside a bridge and in a VLAN-aware one: they
+reach the host in VLAN 3072 with VID 20 inside, and 20 of 20 pings of 56
+and of 1472 bytes pass. 480 broadcasts in VLAN 20 leave through lan3
+while it is a member of the VLAN (+485) and not otherwise (+0). Not
+tried: tagged frames on two members at once, and a VID nobody has
+configured.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -2893,6 +2893,13 @@ yt921x_dsa_port_lag_join(struct dsa_switch *ds, int port, struct dsa_lag lag,
+ 	u32 ctrl;
+ 	int res;
+ 
++	/* See yt921x_8021q_lag_member() */
++	if (priv->tag_8021q) {
++		NL_SET_ERR_MSG_MOD(extack,
++				   "yt921x-8021q: LAG not offloaded, done in software");
++		return -EOPNOTSUPP;
++	}
++
+ 	res = yt921x_dsa_port_lag_check(ds, lag, info, extack);
+ 	if (res)
+ 		return res;
+@@ -4126,6 +4133,11 @@ yt921x_8021q_port_vlan_add(struct yt921x_priv *priv, int port,
+ 	if (!vid)
+ 		return 0;
+ 
++	/* A VLAN on top of a LAG, see yt921x_8021q_lag_member() */
++	if (!vlan->obj.orig_dev &&
++	    netif_is_lag_port(dsa_to_port(&priv->ds, port)->user))
++		return 0;
++
+ 	mutex_lock(&priv->reg_lock);
+ 	if (vlan->obj.orig_dev) {
+ 		res = yt921x_8021q_bridge_vlan_add(priv, port, vlan, extack);
+@@ -4480,7 +4492,8 @@ yt921x_bridge_join(struct yt921x_priv *priv, int port, u16 ports_mask)
+  * Supported: standalone ports, VLAN-unaware and VLAN-aware bridges, and
+  * 802.1Q uppers of a user port (wan.35); a VID outside the tag_8021q range
+  * names one thing on the switch, an upper of one port or a VLAN of one
+- * VLAN-aware bridge, see yt921x_8021q_vlan_sync().
++ * VLAN-aware bridge, see yt921x_8021q_vlan_sync(). A LAG works in software,
++ * see yt921x_8021q_lag_member().
+  * Port isolation keeps doing the bridge separation as in tag_yt921x mode.
+  */
+ 
+@@ -5160,6 +5173,61 @@ yt921x_8021q_bridge_leave(struct dsa_switch *ds, int port,
+ 	dsa_tag_8021q_bridge_leave(ds, port, bridge);
+ }
+ 
++/* Has the port itself, not a LAG on top of it, an interface for the VLAN? */
++static bool yt921x_8021q_has_vlan_upper(struct net_device *dev, u16 vid)
++{
++	struct net_device *upper;
++	struct list_head *iter;
++
++	netdev_for_each_upper_dev_rcu(dev, upper, iter)
++		if (is_vlan_dev(upper) && vlan_dev_vlan_id(upper) == vid)
++			return true;
++
++	return false;
++}
++
++/* yt921x-8021q: a LAG is left to the bonding or team driver, its members are
++ * standalone ports. In hardware, the switch picks the member by its hash for
++ * whatever goes to a port of the LAG, also for a frame the host sends in the
++ * VLAN of one member; only the Motorcomm tag overrides that. LACP does not get
++ * its frames out of the right port then, and a bond that is not in a bridge
++ * loses part of its traffic.
++ *
++ * The VLANs on top of the LAG belong to all its members, which does not go
++ * with one VID per port (yt921x_8021q_vid_check()), and nobody tells the driver
++ * about those of a VLAN-aware bridge. So a member takes a tagged frame for an
++ * untagged one: it reaches the host with its tag inside the tag_8021q one.
++ */
++static int yt921x_8021q_lag_member(struct yt921x_priv *priv, int port, bool on)
++{
++	struct net_device *user = dsa_to_port(&priv->ds, port)->user;
++	int res;
++
++	mutex_lock(&priv->reg_lock);
++	if (!on) {
++		res = yt921x_vlan_aware_set(priv, port, true);
++		goto out;
++	}
++
++	res = yt921x_reg_write(priv, YT921X_PORTn_IGR_TPID(port), 0);
++
++	/* The bond gave the port its VIDs before this, and they went into the
++	 * switch: free them for the next member
++	 */
++	for (int vid = 1; !res && vid < VLAN_N_VID; vid++) {
++		if (priv->tag_8021q_upper[vid] != port + 1 ||
++		    yt921x_8021q_has_vlan_upper(user, vid))
++			continue;
++
++		priv->tag_8021q_upper[vid] = 0;
++		res = yt921x_8021q_vlan_sync(priv, vid);
++	}
++out:
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
+ /* yt921x-8021q: refuse a bridge across both conduits where the error
+  * reaches the user (ip link, netifd), see
+  * yt921x_8021q_bridge_conduit_check(). A taken VID of a VLAN-aware bridge
+@@ -5172,8 +5240,13 @@ yt921x_dsa_port_prechangeupper(struct dsa_switch *ds, int port,
+ 	struct yt921x_priv *priv = to_yt921x_priv(ds);
+ 	struct net_device *upper = info->upper_dev;
+ 
+-	if (!priv->tag_8021q || !info->linking ||
+-	    !netif_is_bridge_master(upper))
++	if (!priv->tag_8021q)
++		return 0;
++
++	if (netif_is_lag_master(upper))
++		return yt921x_8021q_lag_member(priv, port, info->linking);
++
++	if (!info->linking || !netif_is_bridge_master(upper))
+ 		return 0;
+ 
+ 	return yt921x_8021q_bridge_conduit_check(ds, port,
+@@ -5303,8 +5376,12 @@ yt921x_dsa_change_tag_protocol(struct dsa_switch *ds,
+ 	/* Bridge and VLAN state is not replayed across a mode change */
+ 	dsa_switch_for_each_user_port(dp, ds)
+ 		if (dsa_port_bridge_dev_get(dp) ||
+-		    (dp->user && netdev_has_any_upper_dev(dp->user)))
++		    (dp->user && netdev_has_any_upper_dev(dp->user))) {
++			dev_err(ds->dev,
++				"port %d is in a bridge or LAG or has a VLAN interface, the tagger cannot change\n",
++				dp->index);
+ 			return -EBUSY;
++		}
+ 
+ 	/* The Motorcomm tag serves one CPU port, see
+ 	 * yt921x_dsa_port_change_conduit()

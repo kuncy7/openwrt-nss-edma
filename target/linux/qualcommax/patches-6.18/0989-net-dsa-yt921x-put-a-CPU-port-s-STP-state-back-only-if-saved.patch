@@ -1,0 +1,67 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: put a CPU port's STP state back only
+ if saved
+
+yt921x_8021q_cpu_port_mode() saves the CPU port's field of STPn(0..15)
+when yt921x-8021q mode is entered and writes it back when the mode is
+left, also when entering failed half-way. It did not know how far it had
+got: for a CPU port or an instance it had not reached it wrote back what
+the array held, 0 or the value of an earlier change.
+
+Note per instance which CPU ports are saved, as tag_8021q_egr_saved does
+for the egress registers, and leave the rest alone.
+
+Tested on a CR8816 with an injected failure of every single register
+access of entering the mode (223 of them): each time the mode was not
+entered, every STPn() was as before.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4340,7 +4340,9 @@ static int yt921x_8021q_cpu_port_mode(st
+ 	for (int n = 0; n < YT921X_MSTI_NUM; n++) {
+ 		u32 mask = YT921X_STP_PORTn_M(port);
+ 
+-		if (on) {
++		bool saved = priv->tag_8021q_cpu_stp_saved[n] & BIT(port);
++
++		if (on && !saved) {
+ 			u32 val;
+ 
+ 			res = yt921x_reg_read(priv, YT921X_STPn(n), &val);
+@@ -4348,6 +4350,10 @@ static int yt921x_8021q_cpu_port_mode(st
+ 				return res;
+ 			priv->tag_8021q_cpu_stp[n] &= ~mask;
+ 			priv->tag_8021q_cpu_stp[n] |= val & mask;
++			priv->tag_8021q_cpu_stp_saved[n] |= BIT(port);
++		} else if (!on && !saved) {
++			/* Entering the mode failed before it got here */
++			continue;
+ 		}
+ 
+ 		res = yt921x_reg_update_bits(priv, YT921X_STPn(n), mask,
+@@ -4355,6 +4361,8 @@ static int yt921x_8021q_cpu_port_mode(st
+ 						  priv->tag_8021q_cpu_stp[n] & mask);
+ 		if (res)
+ 			return res;
++		if (!on)
++			priv->tag_8021q_cpu_stp_saved[n] &= ~BIT(port);
+ 	}
+ 
+ 	return 0;
+--- a/drivers/net/dsa/yt921x.h
++++ b/drivers/net/dsa/yt921x.h
+@@ -1116,8 +1116,11 @@ struct yt921x_priv {
+ 	bool tag_8021q;
+ 	bool tag_8021q_saved;
+ 	u32 tag_8021q_act_unk[2];
+-	/* STPn() fields of the CPU ports, each saved on its own */
++	/* STPn() fields of the CPU ports, each saved on its own, and the CPU
++	 * ports whose field of STPn() is saved
++	 */
+ 	u32 tag_8021q_cpu_stp[YT921X_MSTI_NUM];
++	u16 tag_8021q_cpu_stp_saved[YT921X_MSTI_NUM];
+ 	/* the ports whose tag_8021q_egr[] holds what the register had */
+ 	u16 tag_8021q_egr_saved;
+ 	u32 tag_8021q_egr[YT921X_PORT_NUM];

@@ -1,0 +1,35 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: take a port out of its tag_8021q VLAN
+ if the PVID fails
+
+yt921x_dsa_tag_8021q_vlan_add() makes the port a member of the VLAN and
+then writes the PVID. If only the latter failed it returned the error
+with the port still in the VLAN; the caller takes an error for "not
+added" and never removes it. Found by failing every single register
+access of entering yt921x-8021q mode: 12 of 223 left a user port in its
+standalone VLAN under the Motorcomm tag.
+
+With this patch none does.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4660,8 +4660,17 @@ yt921x_dsa_tag_8021q_vlan_add(struct dsa
+ 		/* The register has the bridge's PVID instead while the port's
+ 		 * bridge filters VLANs
+ 		 */
++		u16 old_pvid = priv->tag_8021q_pvid[port];
++
+ 		priv->tag_8021q_pvid[port] = vid;
+ 		res = yt921x_8021q_commit_pvid(priv, port);
++		if (res) {
++			/* The caller takes the port for no member then */
++			priv->tag_8021q_pvid[port] = old_pvid;
++			yt921x_8021q_vlan_rmw(priv, vid, BIT(port), 0,
++					      BIT(port), 0);
++			yt921x_8021q_commit_pvid(priv, port);
++		}
+ 	}
+ 	mutex_unlock(&priv->reg_lock);
+ 

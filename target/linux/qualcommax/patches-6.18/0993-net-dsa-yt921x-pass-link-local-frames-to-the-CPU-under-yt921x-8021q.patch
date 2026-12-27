@@ -1,0 +1,256 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: pass link-local frames to the CPU under
+ yt921x-8021q
+
+In yt921x-8021q mode the host does not get the frames to 01:80:c2:00:00:0x
+the way it needs them. On a CR8816, LACPDUs (02) do not arrive at all, so
+LACP does not negotiate: the switch's table of reserved addresses drops
+them after reset. The Motorcomm tag mode gets a copy of them all the same.
+802.1X (03) and LLDP (0e) frames are flooded in the bridge's VLAN: they
+leave through the other ports, and the host takes them for frames of the
+first port of the bridge.
+
+Add an ACL rule per user port that puts a link-local frame into the
+port's standalone tag_8021q VLAN, also while the port is in a bridge, and
+redirects it to the port's own CPU port. The tagger finds the exact port
+by the VID as it does for a standalone port. The port and its CPU port
+stay members of that VLAN in a bridge already. The rule follows the port
+to another conduit. The drop by address wins over the rule, so take it
+out of the table; the values are saved and put back like the other
+registers of the mode. PAUSE (01) is left alone.
+
+The tagger does not set offload_fwd_mark on these frames: the switch did
+not forward them, so the bridge may (group_fwd_mask).
+
+STP is not fixed by this: the switch drops frames to 01:80:c2:00:00:00 on
+ingress in this mode, with or without the rule and whatever the table
+says, and counts them as dropped. With the Motorcomm tag they arrive.
+01:80:c2:00:00:10 to 2f are flooded as before.
+
+The address table and its bits are not in any document we have, they are
+from the vendor's SDK. On a CR8816: the drop bit does what it says, and
+LACPDUs sent to lan1, lan2 and test frames to 02, 03 and 0e sent to lan3
+reach the host in VLAN 3072, 3073 and 3074.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4474,6 +4474,9 @@ yt921x_bridge_join(struct yt921x_priv *priv, int port, u16 ports_mask)
+  *    (yt921x_8021q_bridge_conduit_check()); yt921x_dsa_port_change_conduit()
+  *    moves a port.
+  *
++ * Link-local frames (01:80:c2:00:00:0x) reach the CPU in the standalone VLAN of
++ * the port they came in on, see yt921x_8021q_link_local_add().
++ *
+  * Supported: standalone ports, VLAN-unaware and VLAN-aware bridges, and
+  * 802.1Q uppers of a user port (wan.35); a VID outside the tag_8021q range
+  * names one thing on the switch, an upper of one port or a VLAN of one
+@@ -4620,6 +4623,136 @@ static int yt921x_8021q_standalone_learning(struct yt921x_priv *priv, int port)
+ 				     YT921X_PORT_LEARN_DIS);
+ }
+ 
++/* yt921x-8021q: a frame to a link-local address (LACP, STP, 802.1X, LLDP)
++ * must reach the host with the port it came in on, and must not be forwarded.
++ * Left alone, the switch drops LACP and floods the others in the bridge's
++ * VLAN, which does not tell the port. So one ACL rule per user port puts such
++ * a frame into the port's standalone tag_8021q VLAN, bridged or not, and sends
++ * it to the port's own CPU port. The port and that CPU port are members of the
++ * VLAN in either case, see yt921x_8021q_bridge_join().
++ *
++ * It does not help with 01:80:c2:00:00:00 (STP): in this mode the switch drops
++ * these on ingress whatever the rule and YT921X_RMA_CTRLn() say.
++ */
++#define YT921X_8021Q_ACL_TYPE		TC_QUERY_CAPS	/* no tc rule has it */
++
++static int yt921x_8021q_link_local_add(struct yt921x_priv *priv,
++				       const struct dsa_port *dp)
++{
++	struct yt921x_acl_rule_ext ruleext = {};
++	struct yt921x_acl_rule *rule = &ruleext.r;
++	u8 addr[ETH_ALEN] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
++	unsigned int size = 0;
++	struct yt921x_acl_entry *entry;
++
++	entry = yt921x_acl_entries_new(rule->entries, &size,
++				       YT921X_ACL_TYPE_MAC_DA0);
++	entry->key[0] = ethaddr_hi4_to_u32(addr);
++	entry->mask[0] = ~(u32)0;
++
++	entry = yt921x_acl_entries_new(rule->entries, &size,
++				       YT921X_ACL_TYPE_MAC_DA1_SA1);
++	entry->key[0] = ethaddr_lo2_to_u32(addr) << 16;
++	entry->mask[0] = 0xfff0U << 16;
++
++	rule->mask = GENMASK(size - 1, 0);
++	rule->type = YT921X_8021Q_ACL_TYPE;
++	rule->tag = dp->index;
++	yt921x_acl_rule_set_ports(rule, 0, BIT(dp->index));
++
++	rule->action[1] = YT921X_ACL_ACTb_CVID_REPLACE |
++			  YT921X_ACL_ACTb_CVID(dsa_tag_8021q_standalone_vid(dp));
++	rule->action[2] = YT921X_ACL_ACTc_FWD_EN | YT921X_ACL_ACTc_FWD_REDIR |
++			  YT921X_ACL_ACTc_FWD_REDIR_DPORTn(dp->cpu_dp->index);
++
++	return yt921x_acl_add(priv, &ruleext, NULL);
++}
++
++/* The port has a new conduit: point its rule there */
++static int yt921x_8021q_link_local_move(struct yt921x_priv *priv, int port,
++					int to)
++{
++	struct yt921x_acl_rule *rule;
++	unsigned int entid;
++
++	entid = yt921x_acl_find(priv, YT921X_8021Q_ACL_TYPE, port);
++	if (entid == UINT_MAX)
++		return -ENOENT;
++
++	rule = priv->acl_blks[entid / YT921X_ACL_ENT_PER_BLK]->rules[entid %
++							YT921X_ACL_ENT_PER_BLK];
++	rule->action[2] &= ~YT921X_ACL_ACTc_FWD_REDIR_DPORTS_M;
++	rule->action[2] |= YT921X_ACL_ACTc_FWD_REDIR_DPORTn(to);
++
++	return yt921x_acl_commit(priv, entid, rule->mask);
++}
++
++static int yt921x_8021q_link_local_mode(struct yt921x_priv *priv, bool on)
++{
++	struct dsa_port *dp;
++	int err = 0;
++	int res;
++
++	/* The rules come first and go last: without them the frames below
++	 * would be flooded like any other multicast.
++	 */
++	if (on) {
++		dsa_switch_for_each_user_port(dp, &priv->ds) {
++			if (yt921x_acl_find(priv, YT921X_8021Q_ACL_TYPE,
++					    dp->index) != UINT_MAX)
++				continue;
++			res = yt921x_8021q_link_local_add(priv, dp);
++			if (res)
++				return res;
++		}
++	}
++
++	/* A drop by address (LACP after reset) would win over the rules, and
++	 * stop what the host sends as well: from the CPU port it is a frame
++	 * like any other here, in the VLAN of the port to send it on. PAUSE
++	 * stays as it is.
++	 */
++	for (int n = 0; n < YT921X_RMA_LINK_LOCAL_NUM; n++) {
++		bool saved = priv->tag_8021q_rma_saved & BIT(n);
++		u32 val;
++
++		if (n == 1)
++			continue;
++
++		if (on && !saved) {
++			res = yt921x_reg_read(priv, YT921X_RMA_CTRLn(n),
++					      &priv->tag_8021q_rma[n]);
++			if (res)
++				return res;
++			priv->tag_8021q_rma_saved |= BIT(n);
++		} else if (!on && !saved) {
++			continue;
++		}
++
++		val = priv->tag_8021q_rma[n];
++		if (on)
++			val &= ~(YT921X_RMA_CTRL_DROP |
++				 YT921X_RMA_CTRL_COPY_TO_CPU);
++		res = yt921x_reg_write(priv, YT921X_RMA_CTRLn(n), val);
++		if (res && on)
++			return res;
++		err = err ?: res;
++		if (!on && !res)
++			priv->tag_8021q_rma_saved &= ~BIT(n);
++	}
++
++	if (!on) {
++		dsa_switch_for_each_user_port(dp, &priv->ds) {
++			res = yt921x_acl_del(priv, YT921X_8021Q_ACL_TYPE,
++					     dp->index);
++			if (res != -ENOENT)
++				err = err ?: res;
++		}
++	}
++
++	return err;
++}
++
+ static int yt921x_8021q_mode(struct yt921x_priv *priv, bool on)
+ {
+ 	struct dsa_switch *ds = &priv->ds;
+@@ -4824,7 +4957,9 @@ static int yt921x_8021q_mode(struct yt921x_priv *priv, bool on)
+ 		}
+ 	}
+ 
+-	return err;
++	res = yt921x_8021q_link_local_mode(priv, on);
++
++	return err ?: res;
+ }
+ 
+ /* @port alone into VLAN @vid. yt921x_vlan_add() puts every CPU port in as
+@@ -5074,6 +5209,10 @@ static int yt921x_8021q_move_cpu(struct yt921x_priv *priv, int port,
+ 	if (res)
+ 		return res;
+ 
++	res = yt921x_8021q_link_local_move(priv, port, to);
++	if (res)
++		return res;
++
+ 	for (int vid = 1; vid < VLAN_N_VID; vid++) {
+ 		if (priv->tag_8021q_upper[vid] != port + 1)
+ 			continue;
+--- a/drivers/net/dsa/yt921x.h
++++ b/drivers/net/dsa/yt921x.h
+@@ -418,6 +418,10 @@ enum yt921x_app_selector {
+ #define YT921X_LAG_MEMBERnm(n, m)	(0x1805b0 + 4 * (4 * (n) + (m)))
+ #define  YT921X_LAG_MEMBER_PORT_M		GENMASK(3, 0)
+ #define   YT921X_LAG_MEMBER_PORT(x)			FIELD_PREP(YT921X_LAG_MEMBER_PORT_M, (x))
++/* Action for 01:80:c2:00:00:n. DROP wins over an ACL redirect. */
++#define YT921X_RMA_CTRLn(n)		(0x1805d0 + 4 * (n))
++#define  YT921X_RMA_CTRL_DROP			BIT(9)
++#define  YT921X_RMA_CTRL_COPY_TO_CPU		BIT(8)
+ #define YT921X_CPU_COPY			0x180690
+ #define  YT921X_CPU_COPY_FORCE_INT_PORT		BIT(2)
+ #define  YT921X_CPU_COPY_TO_INT_CPU		BIT(1)
+@@ -1003,6 +1007,9 @@ struct yt921x_mib {
+ 	u64 tx_dropped;
+ };
+ 
++/* 01:80:c2:00:00:00 to 0f, see is_link_local_ether_addr() */
++#define YT921X_RMA_LINK_LOCAL_NUM	16
++
+ struct yt921x_acl_entry {
+ 	u32 key[2];
+ 	u32 mask[2];
+@@ -1130,6 +1137,9 @@ struct yt921x_priv {
+ 	u32 tag_8021q_egr_filt;
+ 	bool tag_8021q_tpid_saved;
+ 	u32 tag_8021q_tpid_egr0;
++	/* 01:80:c2:00:00:0x, and which of them are saved */
++	u16 tag_8021q_rma_saved;
++	u32 tag_8021q_rma[YT921X_RMA_LINK_LOCAL_NUM];
+ 	/* the user port an 802.1Q upper's VID belongs to, + 1; 0 if none */
+ 	u8 tag_8021q_upper[VLAN_N_VID];
+ 	/* VLAN-aware bridges, see yt921x_8021q_vlan_sync(): the user ports
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -230,7 +230,12 @@ static struct sk_buff *yt921x_8021q_rcv(struct sk_buff *skb,
+ 		return NULL;
+ 	}
+ 
+-	dsa_default_offload_fwd_mark(skb);
++	/* The switch sends a link-local frame to the CPU only, in the VLAN of
++	 * the port even if that is bridged: what else happens to it is up to
++	 * the bridge (group_fwd_mask).
++	 */
++	if (src_port == -1 || !is_link_local_ether_addr(eth_hdr(skb)->h_dest))
++		dsa_default_offload_fwd_mark(skb);
+ 
+ 	return skb;
+ }

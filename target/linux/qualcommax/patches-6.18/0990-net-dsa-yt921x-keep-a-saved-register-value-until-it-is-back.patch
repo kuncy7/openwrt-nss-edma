@@ -1,0 +1,214 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: keep a saved register value until it
+ is back
+
+Leaving yt921x-8021q mode put the saved registers back and forgot the
+saved values, whether or not the write had worked. If one failed, the
+DSA core goes back to yt921x-8021q (dsa_tree_change_tag_proto()), and
+entering the mode again read the register, which still had this mode's
+value, as the one to put back later. The original value was lost for
+good: on a CR8816, with the write of FILTER_UNK_UCAST failing once, the
+next change to yt921x left it at 0 instead of 0x7ff.
+
+Drop a saved value only once it is back in its register, and do not read
+a register again while its value is saved.
+
+Also go on after an error when leaving, for the CPU ports and the user
+ports, as yt921x_8021q_mode() does itself: one failed access left the
+rest of that port in this mode.
+
+Tested with an injected failure of every single one of the 165 accesses
+of leaving the mode: afterwards, or after leaving once more, each saved
+register had its original value. If the removal of a tag_8021q VLAN
+fails the core ignores it, and that VLAN's entry stays behind until the
+mode is entered and left again.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4293,9 +4293,13 @@ yt921x_bridge_join(struct yt921x_priv *p
+ #define  YT921X_PORT_EGR_VLAN_CTAG_MODE_M	GENMASK(13, 12)
+ #define   YT921X_PORT_EGR_VLAN_CTAG_MODE_TABLE	1
+ 
++/* As yt921x_8021q_mode(): entering stops at the first error, leaving goes on
++ * and puts back what it can.
++ */
+ static int yt921x_8021q_cpu_port_mode(struct yt921x_priv *priv, int port,
+ 				      bool on)
+ {
++	int err = 0;
+ 	int res;
+ 
+ 	/* A CPU port may reach every user port - the VLAN table limits it to
+@@ -4304,29 +4308,34 @@ static int yt921x_8021q_cpu_port_mode(st
+ 	 */
+ 	res = yt921x_reg_write(priv, YT921X_PORTn_ISOLATION(port),
+ 			       on ? priv->cpu_ports_mask : ~(u32)0);
+-	if (res)
++	if (res && on)
+ 		return res;
++	err = err ?: res;
+ 
+ 	res = yt921x_vlan_aware_set(priv, port, on);
+-	if (res)
++	if (res && on)
+ 		return res;
++	err = err ?: res;
+ 
+ 	res = yt921x_reg_toggle_bits(priv, YT921X_VLAN_IGR_FILTER,
+ 				     YT921X_VLAN_IGR_FILTER_PORTn(port), on);
+-	if (res)
++	if (res && on)
+ 		return res;
++	err = err ?: res;
+ 
+ 	res = yt921x_reg_update_bits(priv, YT921X_PORTn_VLAN_CTRL1(port),
+ 				     YT921X_PORT_VLAN_CTRL1_CVLAN_DROP_TAGGED |
+ 				     YT921X_PORT_VLAN_CTRL1_CVLAN_DROP_UNTAGGED,
+ 				     on ? YT921X_PORT_VLAN_CTRL1_CVLAN_DROP_UNTAGGED : 0);
+-	if (res)
++	if (res && on)
+ 		return res;
++	err = err ?: res;
+ 
+ 	res = yt921x_reg_toggle_bits(priv, YT921X_PORTn_LEARN(port),
+ 				     YT921X_PORT_LEARN_DIS, !on);
+-	if (res)
++	if (res && on)
+ 		return res;
++	err = err ?: res;
+ 
+ 	/* Nothing sets an STP state for a CPU port, and the reset value in
+ 	 * instance 0 is DISABLED. Frames with the CPU tag bypass it; a plain
+@@ -4359,13 +4368,14 @@ static int yt921x_8021q_cpu_port_mode(st
+ 		res = yt921x_reg_update_bits(priv, YT921X_STPn(n), mask,
+ 					     on ? YT921X_STP_PORTn_FORWARD(port) :
+ 						  priv->tag_8021q_cpu_stp[n] & mask);
+-		if (res)
++		if (res && on)
+ 			return res;
+-		if (!on)
++		err = err ?: res;
++		if (!on && !res)
+ 			priv->tag_8021q_cpu_stp_saved[n] &= ~BIT(port);
+ 	}
+ 
+-	return 0;
++	return err;
+ }
+ 
+ static int yt921x_8021q_user_port_mode(struct yt921x_priv *priv, int port,
+@@ -4376,9 +4386,7 @@ static int yt921x_8021q_user_port_mode(s
+ 	if (!on) {
+ 		res = yt921x_reg_clear_bits(priv, YT921X_VLAN_IGR_FILTER,
+ 					    YT921X_VLAN_IGR_FILTER_PORTn(port));
+-		if (res)
+-			return res;
+-		return yt921x_userport_standalone(priv, port);
++		return yt921x_userport_standalone(priv, port) ?: res;
+ 	}
+ 
+ 	/* The PVID comes with the tag_8021q VID (BRIDGE_VLAN_INFO_PVID) */
+@@ -4419,6 +4427,7 @@ static int yt921x_8021q_mode(struct yt92
+ 	struct dsa_switch *ds = &priv->ds;
+ 	struct dsa_port *dp;
+ 	u32 ctrl;
++	int err2;
+ 	int err = 0;
+ 	int res;
+ 
+@@ -4434,6 +4443,10 @@ static int yt921x_8021q_mode(struct yt92
+ 		return res;
+ 	err = err ?: res;
+ 
++	/* A saved value is kept until it is back in its register. Should that
++	 * fail, the DSA core goes back to this mode, and reading the register
++	 * again would take this mode's value for the one to put back.
++	 */
+ 	if (on && !priv->tag_8021q_saved) {
+ 		res = yt921x_reg_read(priv, YT921X_ACT_UNK_UCAST,
+ 				      &priv->tag_8021q_act_unk[0]);
+@@ -4467,13 +4480,14 @@ static int yt921x_8021q_mode(struct yt92
+ 				       on ? 0 : priv->tag_8021q_filt[0]);
+ 		if (res && on)
+ 			return res;
++		err2 = res;
+ 		err = err ?: res;
+ 		res = yt921x_reg_write(priv, YT921X_FILTER_UNK_MCAST,
+ 				       on ? 0 : priv->tag_8021q_filt[1]);
+ 		if (res && on)
+ 			return res;
+ 		err = err ?: res;
+-		if (!on)
++		if (!on && !err2 && !res)
+ 			priv->tag_8021q_filt_saved = false;
+ 	}
+ 	if (priv->tag_8021q_saved) {
+@@ -4486,6 +4500,7 @@ static int yt921x_8021q_mode(struct yt92
+ 					    priv->tag_8021q_act_unk[0]);
+ 		if (res && on)
+ 			return res;
++		err2 = res;
+ 		err = err ?: res;
+ 		res = yt921x_reg_write(priv, YT921X_ACT_UNK_MCAST,
+ 				       on ? priv->tag_8021q_act_unk[1] &
+@@ -4494,7 +4509,7 @@ static int yt921x_8021q_mode(struct yt92
+ 		if (res && on)
+ 			return res;
+ 		err = err ?: res;
+-		if (!on)
++		if (!on && !err2 && !res)
+ 			priv->tag_8021q_saved = false;
+ 	}
+ 
+@@ -4516,7 +4531,7 @@ static int yt921x_8021q_mode(struct yt92
+ 		if (res && on)
+ 			return res;
+ 		err = err ?: res;
+-		if (!on)
++		if (!on && !res)
+ 			priv->tag_8021q_tpid_saved = false;
+ 	}
+ 
+@@ -4533,11 +4548,13 @@ static int yt921x_8021q_mode(struct yt92
+ 		if (!dsa_port_is_user(dp) && !dsa_port_is_cpu(dp))
+ 			continue;
+ 		if (on) {
+-			res = yt921x_reg_read(priv, reg,
+-					      &priv->tag_8021q_egr[dp->index]);
+-			if (res)
+-				return res;
+-			priv->tag_8021q_egr_saved |= BIT(dp->index);
++			if (!(priv->tag_8021q_egr_saved & BIT(dp->index))) {
++				res = yt921x_reg_read(priv, reg,
++						      &priv->tag_8021q_egr[dp->index]);
++				if (res)
++					return res;
++				priv->tag_8021q_egr_saved |= BIT(dp->index);
++			}
+ 			res = yt921x_reg_update_bits(priv, reg,
+ 						     YT921X_PORT_EGR_VLAN_CTAG_MODE_M,
+ 						     FIELD_PREP(YT921X_PORT_EGR_VLAN_CTAG_MODE_M,
+@@ -4548,10 +4565,10 @@ static int yt921x_8021q_mode(struct yt92
+ 			res = yt921x_reg_write(priv, reg,
+ 					       priv->tag_8021q_egr[dp->index]);
+ 			err = err ?: res;
++			if (!res)
++				priv->tag_8021q_egr_saved &= ~BIT(dp->index);
+ 		}
+ 	}
+-	if (!on)
+-		priv->tag_8021q_egr_saved = 0;
+ 
+ 	/* Egress VLAN filter of every port in use, off after reset. The
+ 	 * isolation matrix lets a CPU port reach every user port and leaves
+@@ -4578,7 +4595,7 @@ static int yt921x_8021q_mode(struct yt92
+ 		if (res && on)
+ 			return res;
+ 		err = err ?: res;
+-		if (!on)
++		if (!on && !res)
+ 			priv->tag_8021q_egr_filt_saved = false;
+ 	}
+ 

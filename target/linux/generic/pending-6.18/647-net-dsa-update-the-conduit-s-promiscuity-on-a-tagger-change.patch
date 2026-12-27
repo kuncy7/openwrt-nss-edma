@@ -1,0 +1,101 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: update the conduit's promiscuity on a tagger
+ change
+
+dsa_conduit_setup() makes the conduit promiscuous if the tagger asks for
+it (promisc_on_conduit), and dsa_conduit_teardown() takes that back, each
+going by the tagger of the moment. A change of the tagger at runtime
+(/sys/class/net/<conduit>/dsa/tagging) in between did neither: coming
+from a tagger that does not ask for it, the new one runs without, and
+teardown would take back what was never given.
+
+On a CR8816, which starts with yt921x and changes to yt921x-8021q, eth0
+had promiscuity 0, and eth1 only what the bridge ports gave it.
+
+Do on the change what setup and teardown would do. Afterwards eth0 has 1
+under yt921x-8021q and 0 again under yt921x.
+
+The *-8021q taggers of qca8k, rtl8365mb and an8855 ask for
+promisc_on_conduit too.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/conduit.c
++++ b/net/dsa/conduit.c
+@@ -325,11 +325,15 @@ static void dsa_conduit_ethtool_teardown
+  * it would revert to promiscuous mode as soon as we call dev_uc_add() on it
+  * anyway.
+  */
+-static void dsa_conduit_set_promiscuity(struct net_device *dev, int inc)
++static bool dsa_conduit_needs_promisc(const struct net_device *dev,
++				      const struct dsa_device_ops *ops)
+ {
+-	const struct dsa_device_ops *ops = dev->dsa_ptr->tag_ops;
++	return !(dev->priv_flags & IFF_UNICAST_FLT) || ops->promisc_on_conduit;
++}
+ 
+-	if ((dev->priv_flags & IFF_UNICAST_FLT) && !ops->promisc_on_conduit)
++static void dsa_conduit_set_promiscuity(struct net_device *dev, int inc)
++{
++	if (!dsa_conduit_needs_promisc(dev, dev->dsa_ptr->tag_ops))
+ 		return;
+ 
+ 	ASSERT_RTNL();
+@@ -337,6 +341,22 @@ static void dsa_conduit_set_promiscuity(
+ 	dev_set_promiscuity(dev, inc);
+ }
+ 
++/* The tagging protocol of a conduit that is set up already has changed.
++ * dsa_conduit_teardown() will go by the new one.
++ */
++void dsa_conduit_change_tag_ops(struct net_device *dev,
++				const struct dsa_device_ops *old_ops,
++				const struct dsa_device_ops *new_ops)
++{
++	bool old = dsa_conduit_needs_promisc(dev, old_ops);
++	bool new = dsa_conduit_needs_promisc(dev, new_ops);
++
++	ASSERT_RTNL();
++
++	if (new != old)
++		dev_set_promiscuity(dev, new ? 1 : -1);
++}
++
+ static ssize_t tagging_show(struct device *d, struct device_attribute *attr,
+ 			    char *buf)
+ {
+--- a/net/dsa/conduit.h
++++ b/net/dsa/conduit.h
+@@ -3,6 +3,7 @@
+ #ifndef __DSA_CONDUIT_H
+ #define __DSA_CONDUIT_H
+ 
++struct dsa_device_ops;
+ struct dsa_port;
+ struct net_device;
+ struct netdev_lag_upper_info;
+@@ -10,6 +11,9 @@ struct netlink_ext_ack;
+ 
+ int dsa_conduit_setup(struct net_device *dev, struct dsa_port *cpu_dp);
+ void dsa_conduit_teardown(struct net_device *dev);
++void dsa_conduit_change_tag_ops(struct net_device *dev,
++				const struct dsa_device_ops *old_ops,
++				const struct dsa_device_ops *new_ops);
+ int dsa_conduit_lag_setup(struct net_device *lag_dev, struct dsa_port *cpu_dp,
+ 			  struct netdev_lag_upper_info *uinfo,
+ 			  struct netlink_ext_ack *extack);
+--- a/net/dsa/dsa.c
++++ b/net/dsa/dsa.c
+@@ -1013,6 +1013,12 @@ int dsa_tree_change_tag_proto(struct dsa
+ 	if (err)
+ 		goto out_unwind_tagger;
+ 
++	list_for_each_entry(dp, &dst->ports, list)
++		if (dsa_port_is_cpu(dp) && netdev_uses_dsa(dp->conduit) &&
++		    dp->conduit->dsa_ptr == dp)
++			dsa_conduit_change_tag_ops(dp->conduit, old_tag_ops,
++						   tag_ops);
++
+ 	rtnl_unlock();
+ 
+ 	return 0;

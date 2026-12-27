@@ -1,0 +1,168 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: filter VLANs on egress
+
+The driver turns on the ingress VLAN filter (YT921X_VLAN_IGR_FILTER) of
+a port that filters VLANs, but never the egress one. The ingress filter
+drops a frame whose VLAN the port it came in on is not a member of; it
+says nothing about where the frame may leave. Measured on a Xiaomi
+CR8816 (YT9215S, two CPU ports), hardware counters and captures:
+
+ - yt921x-8021q, VLAN-unaware br-lan on eth1, standalone wan on eth0:
+   an unknown unicast the host sends in the VLAN of br-lan leaves
+   through wan as well, and PPPoE frames the host sends in the VLAN of
+   wan leave through lan3. 0980 lets a CPU port reach every user port
+   and counts on the VLAN table to limit it, which it did not.
+ - yt921x-8021q, VLAN-aware br-lan: what the host floods in a VLAN
+   leaves through every port with a link, wan included, tagged on the
+   ports that are not members.
+ - Motorcomm tag, VLAN-aware br-lan: a broadcast that comes in on a
+   member of VLAN 10 leaves through bridge ports that are not. What the
+   host sends does not, as the tag names the port.
+
+Turn on YT921X_VLAN_EGR_FILTER, which was defined but not used, the way
+the YT922X half of the driver does with its own register: for a user
+port together with the ingress filter in Motorcomm tag mode, and for
+every port in use, the CPU ports included, in yt921x-8021q mode, where
+every port has the ingress filter on too. The register is saved when
+yt921x-8021q mode is entered and put back when it is left.
+
+Under the Motorcomm tag what the host sends without a VLAN tag is in
+the PVID of the CPU port, YT921X_VID_UNWARE, a VLAN without members. A
+port that filters on egress sends it all the same, as the tag names
+the port: 480 untagged broadcasts of the host left through each port
+of a VLAN-aware bridge. So the entry stays as it is after reset. With
+the user ports as members a tagged frame of that VID would get in on
+one and out through the others, whatever their VLANs (shown with
+VID 20 in its place: 300 of 300 frames, none without members).
+
+A CPU port learns in yt921x-8021q mode only. Flush what the CPU ports
+learnt when the mode is left, instead of leaving it to age out.
+
+The CPU ports are members where they have to be: yt921x_vlan_add() puts
+them into each VLAN of a bridge, and in yt921x-8021q mode a CPU port is
+in the tag_8021q VLANs, the 802.1Q uppers' VLANs and the bridge VLANs of
+the user ports it serves; the ingress filter of the CPU port has needed
+that all along for the other direction.
+
+There is no documentation of the register; that bit n is the filter of
+port n as an egress port is taken from its name and layout, and agrees
+with the tests on the CR8816:
+
+ - yt921x-8021q: 120 unknown unicasts in the VLAN of br-lan no longer
+   show up in the counters of wan, 480 broadcasts or unknown unicasts in
+   a VLAN of a VLAN-aware br-lan only leave through its members, and no
+   PPPoE frame was captured on lan3 over a reboot;
+ - Motorcomm tag: of 300 broadcasts that come in in VLAN 10 none leaves
+   through a port that is not a member, and what the host sends untagged
+   still reaches the ports of a VLAN-aware bridge;
+ - yt921x-8021q with wan moved to eth1 and made the only member of a
+   VLAN of br-lan through netifd (bridge-vlan): PPPoE comes up on
+   br-lan.2, and of 480 unknown unicasts in VLAN 1 none leaves through
+   wan;
+ - 802.1Q upper (full-size frames), static FDB entries, a port out of and
+   into the bridge, a standalone port moved to the other conduit and back:
+   as before;
+ - a mirror (tc matchall, mirred) under yt921x-8021q still copies what
+   lan3 receives or sends in VLAN 10 to lan1, which is not a member.
+
+With a LAG under the Motorcomm tag, lan1 and lan2 in an offloaded bond
+in a VLAN-aware br-lan: 640 broadcasts sent into lan3 in VLAN 10 leave
+through the members (323 and 326) while the bond is a member of the
+VLAN, and not while it is not. For yt921x-8021q see "leave a LAG to
+software under yt921x-8021q", later in the series.
+
+Not tested: a mirror under the Motorcomm tag, a CPU port as a port of a
+second switch, other YT921x chips.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3512,6 +3512,16 @@ yt921x_vlan_filtering(struct yt921x_priv
+ 	if (res)
+ 		return res;
+ 
++	/* The ingress filter only looks at the port a frame came in on. A
++	 * frame flooded in a VLAN leaves through every port the isolation
++	 * matrix allows, member or not, unless that port filters on egress.
++	 */
++	res = yt921x_reg_toggle_bits(priv, YT921X_VLAN_EGR_FILTER,
++				     YT921X_VLAN_EGR_FILTER_PORTn(port),
++				     vlan_filtering);
++	if (res)
++		return res;
++
+ 	res = yt921x_vlan_aware_set(priv, port, vlan_filtering);
+ 	if (res)
+ 		return res;
+@@ -4249,8 +4259,8 @@ yt921x_bridge_join(struct yt921x_priv *p
+  * the tag_8021q way instead (net/dsa/tag_yt921x_8021q.c):
+  *
+  *  - no Motorcomm tag on the CPU port (EXT_CPU_PORT_TAG_EN off);
+- *  - every port VLAN-aware with ingress filtering; a user port is an
+- *    untagged member of its tag_8021q VID (3072 + port standalone, the
++ *  - every port VLAN-aware, filtering on ingress and on egress; a user port
++ *    is an untagged member of its tag_8021q VID (3072 + port standalone, the
+  *    bridge VID in a VLAN-unaware bridge), which is also its PVID; its own
+  *    CPU port is a tagged member of each (yt921x_8021q_vlan_add());
+  *  - unknown unicast/multicast is flooded inside the VLAN instead of
+@@ -4535,11 +4545,48 @@ static int yt921x_8021q_mode(struct yt92
+ 	if (!on)
+ 		priv->tag_8021q_egr_saved = 0;
+ 
++	/* Egress VLAN filter of every port in use, off after reset. The
++	 * isolation matrix lets a CPU port reach every user port and leaves
++	 * it to the VLAN table to keep a frame inside its VLAN, but the
++	 * switch looks at the members on egress only with this on: without
++	 * it a frame the host floods in the VLAN of br-lan leaves through
++	 * the standalone wan port as well.
++	 */
++	if (on && !priv->tag_8021q_egr_filt_saved) {
++		res = yt921x_reg_read(priv, YT921X_VLAN_EGR_FILTER,
++				      &priv->tag_8021q_egr_filt);
++		if (res)
++			return res;
++		priv->tag_8021q_egr_filt_saved = true;
++	}
++	if (priv->tag_8021q_egr_filt_saved) {
++		ctrl = priv->tag_8021q_egr_filt;
++		if (on) {
++			dsa_switch_for_each_port(dp, ds)
++				if (dsa_port_is_user(dp) || dsa_port_is_cpu(dp))
++					ctrl |= YT921X_VLAN_EGR_FILTER_PORTn(dp->index);
++		}
++		res = yt921x_reg_write(priv, YT921X_VLAN_EGR_FILTER, ctrl);
++		if (res && on)
++			return res;
++		err = err ?: res;
++		if (!on)
++			priv->tag_8021q_egr_filt_saved = false;
++	}
++
+ 	dsa_switch_for_each_cpu_port(dp, ds) {
+ 		res = yt921x_8021q_cpu_port_mode(priv, dp->index, on);
+ 		if (res && on)
+ 			return res;
+ 		err = err ?: res;
++		if (!on) {
++			/* What the CPU port learnt is of no use with the
++			 * Motorcomm tag, where it does not learn, and would
++			 * draw frames to a conduit no longer in use
++			 */
++			res = yt921x_fdb_flush_port(priv, dp->index, false);
++			err = err ?: res;
++		}
+ 	}
+ 
+ 	dsa_switch_for_each_user_port(dp, ds) {
+--- a/drivers/net/dsa/yt921x.h
++++ b/drivers/net/dsa/yt921x.h
+@@ -1123,6 +1123,8 @@ struct yt921x_priv {
+ 	u32 tag_8021q_egr[YT921X_PORT_NUM];
+ 	bool tag_8021q_filt_saved;
+ 	u32 tag_8021q_filt[2];
++	bool tag_8021q_egr_filt_saved;
++	u32 tag_8021q_egr_filt;
+ 	bool tag_8021q_tpid_saved;
+ 	u32 tag_8021q_tpid_egr0;
+ 	/* the user port an 802.1Q upper's VID belongs to, + 1; 0 if none */

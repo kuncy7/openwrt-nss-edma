@@ -438,10 +438,13 @@ came in on.
 On the YT9215S, frames to the link-local addresses take another road: a
 rule per port sends them to the CPU in the port's own VLAN, so LACP, 802.1X
 and LLDP frames arrive with the port they came in on, bridged or not, and
-are not flooded. STP BPDUs do not arrive at all in `yt921x-8021q` mode -
-the switch drops frames to `01:80:c2:00:00:00` on ingress (measured on the
-CR8816; with the Motorcomm tag they arrive) - so STP cannot see a loop
-through these ports.
+are not flooded. STP BPDUs arrive the same way. The host sends its own with
+the Motorcomm tag, which the switch takes on one CPU port only: STP runs on
+the ports of that conduit (`eth1` on the CR8816) and cannot send on a port
+of the other one (`wan` on `eth0`), which the kernel log says once. Tried
+on the CR8816 against a host that sends BPDUs and with two of its own
+ports joined into a loop, which STP then blocks; not against a second
+switch.
 
 A bond or team over YT9215S ports is not offloaded in `yt921x-8021q` mode:
 the switch would pick the member by its hash also for what the host sends

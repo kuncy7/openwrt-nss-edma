@@ -17,7 +17,9 @@ by the VID as it does for a standalone port. The port and its CPU port
 stay members of that VLAN in a bridge already. The rule follows the port
 to another conduit. The drop by address wins over the rule, so take it
 out of the table; the values are saved and put back like the other
-registers of the mode. PAUSE (01) is left alone.
+registers of the mode. The rule matches PAUSE (01) too, but its drop is
+left in the table and wins, as shown with 03; no frame to 01 was sent
+to see it.
 
 The tagger does not set offload_fwd_mark on these frames: the switch did
 not forward them, so the bridge may (group_fwd_mask).
@@ -36,7 +38,7 @@ Signed-off-by: Rui Cao <i@udp0.com>
 ---
 --- a/drivers/net/dsa/yt921x.c
 +++ b/drivers/net/dsa/yt921x.c
-@@ -4474,6 +4474,9 @@ yt921x_bridge_join(struct yt921x_priv *priv, int port, u16 ports_mask)
+@@ -4474,6 +4474,9 @@ yt921x_bridge_join(struct yt921x_priv *p
   *    (yt921x_8021q_bridge_conduit_check()); yt921x_dsa_port_change_conduit()
   *    moves a port.
   *
@@ -46,7 +48,7 @@ Signed-off-by: Rui Cao <i@udp0.com>
   * Supported: standalone ports, VLAN-unaware and VLAN-aware bridges, and
   * 802.1Q uppers of a user port (wan.35); a VID outside the tag_8021q range
   * names one thing on the switch, an upper of one port or a VLAN of one
-@@ -4620,6 +4623,136 @@ static int yt921x_8021q_standalone_learning(struct yt921x_priv *priv, int port)
+@@ -4620,6 +4623,136 @@ static int yt921x_8021q_standalone_learn
  				     YT921X_PORT_LEARN_DIS);
  }
  
@@ -183,7 +185,7 @@ Signed-off-by: Rui Cao <i@udp0.com>
  static int yt921x_8021q_mode(struct yt921x_priv *priv, bool on)
  {
  	struct dsa_switch *ds = &priv->ds;
-@@ -4824,7 +4957,9 @@ static int yt921x_8021q_mode(struct yt921x_priv *priv, bool on)
+@@ -4824,7 +4957,9 @@ static int yt921x_8021q_mode(struct yt92
  		}
  	}
  
@@ -194,7 +196,7 @@ Signed-off-by: Rui Cao <i@udp0.com>
  }
  
  /* @port alone into VLAN @vid. yt921x_vlan_add() puts every CPU port in as
-@@ -5074,6 +5209,10 @@ static int yt921x_8021q_move_cpu(struct yt921x_priv *priv, int port,
+@@ -5074,6 +5209,10 @@ static int yt921x_8021q_move_cpu(struct
  	if (res)
  		return res;
  
@@ -240,7 +242,7 @@ Signed-off-by: Rui Cao <i@udp0.com>
  	/* VLAN-aware bridges, see yt921x_8021q_vlan_sync(): the user ports
 --- a/net/dsa/tag_yt921x_8021q.c
 +++ b/net/dsa/tag_yt921x_8021q.c
-@@ -230,7 +230,12 @@ static struct sk_buff *yt921x_8021q_rcv(struct sk_buff *skb,
+@@ -230,7 +230,12 @@ static struct sk_buff *yt921x_8021q_rcv(
  		return NULL;
  	}
  

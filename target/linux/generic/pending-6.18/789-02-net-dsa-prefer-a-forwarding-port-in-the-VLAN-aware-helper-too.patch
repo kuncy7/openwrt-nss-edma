@@ -1,0 +1,51 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: prefer a forwarding port in the VLAN-aware helper
+ too
+
+dsa_find_designated_vlan_aware_bridge_port_by_vid(), which 779 adds for
+the taggers that carry the VLANs of a VLAN-aware bridge as they are, has
+the test of dsa_find_designated_bridge_port_by_vid() and its fault: a
+learning port in front of the forwarding ones takes the frames of the
+whole bridge, and the bridge drops them. Take the first forwarding port
+that has the VLAN, and a learning one only if none forwards.
+
+qca-8021q, rtl8365mb-8021q and yt921x-8021q use the helper. On a CR8816
+(yt921x-8021q) with a VLAN-aware br-lan and kernel STP, while lan1 is
+learning: 41 of 41 pings from the router to a host on lan3, 39 of 39
+back and 17 of 17 new TCP connections of that host are lost, and a
+download it has running stops. None is lost with this change, and the
+download goes on. qca-8021q and rtl8365mb-8021q were compiled only.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/tag.h
++++ b/net/dsa/tag.h
+@@ -248,6 +248,7 @@ dsa_find_designated_vlan_aware_bridge_po
+ {
+ 	struct dsa_port *cpu_dp = conduit->dsa_ptr;
+ 	struct dsa_switch_tree *dst = cpu_dp->dst;
++	struct net_device *learning = NULL;
+ 	struct bridge_vlan_info vinfo;
+ 	struct dsa_port *dp;
+ 
+@@ -260,11 +261,18 @@ dsa_find_designated_vlan_aware_bridge_po
+ 		    dp->stp_state != BR_STATE_FORWARDING)
+ 			continue;
+ 
+-		if (!br_vlan_get_info_rcu(dp->user, vid, &vinfo))
++		if (br_vlan_get_info_rcu(dp->user, vid, &vinfo))
++			continue;
++
++		/* See dsa_find_designated_bridge_port_by_vid() */
++		if (dp->stp_state == BR_STATE_FORWARDING)
+ 			return dp->user;
++
++		if (!learning)
++			learning = dp->user;
+ 	}
+ 
+-	return NULL;
++	return learning;
+ }
+ 
+ /* If the ingress port offloads the bridge, we mark the frame as autonomously

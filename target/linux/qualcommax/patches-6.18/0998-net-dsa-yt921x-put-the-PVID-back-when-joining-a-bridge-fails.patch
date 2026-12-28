@@ -1,0 +1,42 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: put the PVID back when joining a bridge
+ fails
+
+In yt921x-8021q mode a port that joins a bridge trades its standalone
+VID for the bridge's, and tag_8021q puts the user port into the VLAN
+before the CPU port. When the CPU port's half fails, tag_8021q takes
+the user port out again, and yt921x_dsa_tag_8021q_vlan_del() forgets the
+PVID it had noted without writing the register: the port is not in the
+bridge, not in the VLAN its PVID names, and drops what it receives
+without a tag. 0991 covers a failing PVID write only.
+
+Write the standalone VID as the PVID again where the failed join is
+undone.
+
+On a CR8816 with a test build that fails register accesses on demand,
+every access of a bridge join failed in turn: 35 joins were refused and
+4 of them left the port with PVID 3104 and out of that VLAN. With the
+change 33 were refused and none did.
+
+Seen while reading and left alone, both need a failing register access
+too: when a port leaves a bridge and the CPU port's half of the
+standalone VLAN fails, the port is in no VLAN; and when
+yt921x_8021q_lag_member() fails half-way the port stays VLAN-unaware, as
+the core does not undo a refused LAG join.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -5143,6 +5143,11 @@ yt921x_8021q_bridge_join(struct dsa_swit
+ 
+ undo:
+ 	mutex_lock(&priv->reg_lock);
++	/* If only the CPU port did not get into the bridge's VID, tag_8021q
++	 * took the port out of it again, with the PVID still pointing there
++	 */
++	priv->tag_8021q_pvid[port] = vid;
++	yt921x_8021q_commit_pvid(priv, port);
+ 	yt921x_8021q_userport_standalone(priv, port);
+ 	mutex_unlock(&priv->reg_lock);
+ 	return res;

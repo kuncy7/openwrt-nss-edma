@@ -1,0 +1,80 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: set up the ports for a mode chosen in the
+ device tree
+
+With dsa-tag-protocol = "yt921x-8021q" in the device tree the DSA core
+calls change_tag_protocol right after the setup of the switch and sets
+up the ports afterwards. yt921x_port_setup() then gives every port what
+the Motorcomm tag wants: the PVID, the isolation, learning and the VLAN
+awareness of a user port are those of the other mode, and a CPU port
+drops what comes without a Motorcomm tag.
+
+Give a port the settings of the mode again at the end of its setup. Those
+of the Motorcomm tag still come first: yt921x_8021q_user_port_mode()
+changes the CPU ports' bits of the isolation only and counts on the
+rest. A board that changes the tagger at run time, as the CR8816 does,
+is not affected, its ports are set up while the mode is off.
+
+On a CR8816 with the property on both CPU ports: after the setup for
+the Motorcomm tag the isolation, the ingress TPID and learning of every
+port in use, and the PVID of the user ports, differ from the mode's.
+After this function the register dump equals that of a board brought
+into the mode at run time.
+Wired LAN, WAN and the NSS plane work, and the NSS init script finds the
+tagger set and goes on. An image with the property and without this
+change was not booted.
+
+When the mode comes from the device tree it saves the STP state of the
+CPU ports before the DSA core has enabled them. After a later change to
+the Motorcomm tag, instance 0 therefore has them disabled where it has
+them forwarding otherwise. Frames with that tag do not depend on it: on
+that CR8816 broadcasts from a LAN host, pings and PPPoE work the same
+either way, and the state is forwarding again back in the mode.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -6153,6 +6153,32 @@ yt921x_dsa_phylink_get_caps(struct dsa_s
+ 	 */
+ }
+ 
++/* With dsa-tag-protocol = "yt921x-8021q" in the device tree the DSA core turns
++ * the mode on before it sets up the ports, and yt921x_port_setup() below gives
++ * a port what the Motorcomm tag wants. Give it this mode's settings again.
++ */
++static int yt921x_8021q_port_setup(struct yt921x_priv *priv, int port)
++{
++	struct dsa_port *dp = dsa_to_port(&priv->ds, port);
++	int res;
++
++	if (dsa_port_is_cpu(dp))
++		return yt921x_8021q_cpu_port_mode(priv, port, true);
++	if (!dsa_port_is_user(dp))
++		return 0;
++
++	res = yt921x_8021q_user_port_mode(priv, port, true);
++	if (res)
++		return res;
++
++	res = yt921x_8021q_standalone_learning(priv, port);
++	if (res)
++		return res;
++
++	return yt921x_port_set_pvid(priv, port,
++				    dsa_tag_8021q_standalone_vid(dp));
++}
++
+ static int yt921x_port_setup(struct yt921x_priv *priv, int port)
+ {
+ 	struct dsa_switch *ds = &priv->ds;
+@@ -6191,6 +6217,9 @@ static int yt921x_port_setup(struct yt92
+ 		 */
+ 	}
+ 
++	if (priv->tag_8021q)
++		return yt921x_8021q_port_setup(priv, port);
++
+ 	return 0;
+ }
+ 

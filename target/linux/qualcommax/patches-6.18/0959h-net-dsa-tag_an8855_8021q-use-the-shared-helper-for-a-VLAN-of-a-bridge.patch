@@ -1,0 +1,53 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: tag_an8855_8021q: use the shared helper for a VLAN
+ of a bridge
+
+an8855_8021q_find_bridge_vlan() is a copy of
+dsa_find_designated_vlan_aware_bridge_port_by_vid() and has the fault
+that helper had: while a learning port comes before the forwarding ones,
+the frames of the whole bridge are credited to it, and the bridge drops
+them. The helper now prefers a forwarding port; use it.
+
+Compiled only, there is no AN8855 board here.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/tag_an8855_8021q.c
++++ b/net/dsa/tag_an8855_8021q.c
+@@ -130,27 +130,6 @@ static struct net_device *an8855_8021q_f
+ 	return NULL;
+ }
+ 
+-/* Inactive VLAN configuration of an unaware bridge must not select RX. */
+-static struct net_device *an8855_8021q_find_bridge_vlan(struct net_device *conduit,
+-						     u16 vid)
+-{
+-	struct dsa_port *cpu_dp = conduit->dsa_ptr;
+-	struct bridge_vlan_info vinfo;
+-	struct dsa_port *dp;
+-
+-	dsa_tree_for_each_user_port(dp, cpu_dp->dst) {
+-		if (dp->cpu_dp != cpu_dp || !dp->user || !dp->bridge ||
+-		    !dsa_port_is_vlan_filtering(dp))
+-			continue;
+-		if (dp->stp_state != BR_STATE_LEARNING &&
+-		    dp->stp_state != BR_STATE_FORWARDING)
+-			continue;
+-		if (!br_vlan_get_info_rcu(dp->user, vid, &vinfo))
+-			return dp->user;
+-	}
+-	return NULL;
+-}
+-
+ static struct sk_buff *an8855_8021q_rcv(struct sk_buff *skb,
+ 				     struct net_device *netdev)
+ {
+@@ -180,7 +159,7 @@ static struct sk_buff *an8855_8021q_rcv(
+ 		 */
+ 		skb->dev = an8855_8021q_find_vlan_upper(netdev, skb->vlan_proto, vid);
+ 		if (!skb->dev)
+-			skb->dev = an8855_8021q_find_bridge_vlan(netdev, vid);
++			skb->dev = dsa_find_designated_vlan_aware_bridge_port_by_vid(netdev, vid);
+ 	} else
+ 		skb->dev = dsa_tag_8021q_find_user(netdev, src_port, switch_id,
+ 						   vid, vbid);

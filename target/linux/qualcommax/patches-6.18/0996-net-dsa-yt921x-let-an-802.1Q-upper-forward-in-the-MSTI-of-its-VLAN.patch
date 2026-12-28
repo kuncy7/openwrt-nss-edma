@@ -1,0 +1,68 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: let an 802.1Q upper forward in the MSTI of
+ its VLAN
+
+Under the Motorcomm tag an 802.1Q upper whose VID is a VLAN of another
+port's VLAN-aware bridge leaves the VLAN in the instance that bridge has
+it in, and its port is meant to forward there (0992). What was written
+is the state the port was in at that moment, and nothing comes back when
+that changes: yt921x_dsa_port_stp_state_set() writes instance 0, and
+yt921x_dsa_vlan_msti_set() the ports of the bridge that owns the VLAN.
+An upper made while its port is down stays blocking in that MSTI after
+the port has gone to forwarding. One made before its port joins a bridge
+of its own always does, as the core replays the upper during the join,
+when the bridge port is still disabled.
+
+Write FORWARDING, as the comment says. The upper is in no spanning tree
+of its own, and port isolation keeps its port from those of the other
+bridge.
+
+On a CR8816 with VLAN 10 of br-lan in MSTI 1 and lan2 in a second
+bridge, lan2.10 made while lan2 is down, and lan2.10 made before lan2
+joins that bridge: lan2 reads blocking in MSTI 1 without the change,
+also once it forwards in its bridge, and forwarding with it. Frames
+received on lan2.10 were not looked at.
+
+Not covered: when the bridge moves the VLAN to another MSTI later, the
+upper's port gets no state there; and when the upper's port is in a
+second bridge that runs MST with the same MSTI number, both share the
+one state of the port in that instance.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3663,10 +3663,11 @@ static int yt921x_vlan_msti_write(struct
+ /* An 802.1Q upper of @port under the Motorcomm tag. The VID may also be a
+  * VLAN of another port's VLAN-aware bridge, and the switch has one entry for
+  * both: leave the VLAN in the instance the bridge has it in, and let @port
+- * forward there, as the upper is in no spanning tree of its own.
++ * forward there, as the upper is in no spanning tree of its own. Whatever state
++ * @port itself is in now: nobody would come back here when that changes.
+  */
+ static int
+-yt921x_upper_msti_sync(struct yt921x_priv *priv, int port, u16 vid, u8 state)
++yt921x_upper_msti_sync(struct yt921x_priv *priv, int port, u16 vid)
+ {
+ 	struct net_device *bdev, *own;
+ 	struct dsa_port *dp;
+@@ -3681,7 +3682,8 @@ yt921x_upper_msti_sync(struct yt921x_pri
+ 		if (bdev == own)
+ 			return 0;
+ 
+-		return yt921x_mst_state_write(priv, port, msti, state);
++		return yt921x_mst_state_write(priv, port, msti,
++					      BR_STATE_FORWARDING);
+ 	}
+ 
+ 	return yt921x_vlan_msti_write(priv, vid, 0);
+@@ -4278,8 +4280,7 @@ yt921x_dsa_port_vlan_add(struct dsa_swit
+ 			if (!res)
+ 				res = yt921x_vlan_msti_write(priv, vid, msti);
+ 		} else {
+-			res = yt921x_upper_msti_sync(priv, port, vid,
+-						     dp->stp_state);
++			res = yt921x_upper_msti_sync(priv, port, vid);
+ 		}
+ 		if (res)
+ 			break;

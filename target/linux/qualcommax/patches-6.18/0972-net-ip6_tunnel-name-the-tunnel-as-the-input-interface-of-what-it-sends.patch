@@ -1,0 +1,32 @@
+From: Stanislaw Pal <kuncy7@gmail.com>
+Subject: [PATCH] net: ip6_tunnel: name the tunnel as the input interface of
+ what it sends
+
+ip6_tnl_xmit() calls skb_scrub_packet(), which clears skb->skb_iif. The
+post-routing hook of ECM takes a packet without an input interface for a
+locally generated one and does not process it, so the outer IPv6 flow of
+an ipip6 tunnel (DS-Lite, MAP-E) never gets a rule in the NSS firmware.
+The firmware then encapsulates what the inner IPv4 rule sends it, but
+every packet that arrives from the tunnel leaves as an exception to the
+host.
+
+Set skb->skb_iif to the tunnel device after the scrub, so that ECM sees
+the flow as one from the tunnel to the lower device.
+
+Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
+---
+--- a/net/ipv6/ip6_tunnel.c
++++ b/net/ipv6/ip6_tunnel.c
+@@ -1375,6 +1375,12 @@ route_lookup:
+ 
+ 	skb_scrub_packet(skb, !net_eq(t->net, dev_net(dev)));
+ 
++	/* ECM takes a packet without an input interface for a local one and
++	 * leaves it alone, so the outer flow of the tunnel would never get a
++	 * rule in the NSS firmware. Name the tunnel as the input interface.
++	 */
++	skb->skb_iif = dev->ifindex;
++
+ 	/*
+ 	 * Okay, now see if we can stuff it in the buffer as-is.
+ 	 */

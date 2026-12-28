@@ -593,15 +593,15 @@ Signed-off-by: Rui Cao <i@udp0.com>
 +
 +		if (on) {
 +			u32 val;
-+
+ 
+-		res = yt921x_reg_read(priv, YT921X_STPn(0), &val);
 +			res = yt921x_reg_read(priv, YT921X_STPn(n), &val);
 +			if (res)
 +				return res;
 +			priv->tag_8021q_cpu_stp[n] &= ~mask;
 +			priv->tag_8021q_cpu_stp[n] |= val & mask;
 +		}
- 
--		res = yt921x_reg_read(priv, YT921X_STPn(0), &val);
++
 +		res = yt921x_reg_update_bits(priv, YT921X_STPn(n), mask,
 +					     on ? YT921X_STP_PORTn_FORWARD(port) :
 +						  priv->tag_8021q_cpu_stp[n] & mask);

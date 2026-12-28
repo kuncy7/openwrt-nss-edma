@@ -1,0 +1,24 @@
+From: Łukasz Szczur <LS3434@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 17:00:00 +0100
+Subject: nat46: remove the IPv6 fragment header when translating in place
+
+118-performance_fix.patch pulls a fixed 20 bytes, the difference between
+an IPv6 and an IPv4 header. With a fragment header the IPv6 headers are 48
+bytes long, so the fragment header was left between the IPv4 header and
+the payload.
+
+Pull the length that was parsed, as the code did before that patch.
+
+Signed-off-by: Łukasz Szczur <LS3434@users.noreply.github.com>
+
+--- a/nat46/modules/nat46-core.c
++++ b/nat46/modules/nat46-core.c
+@@ -2220,7 +2220,7 @@
+ #endif
+ 
+   /* modify packet: actual IPv6->IPv4 transformation */
+-  skb_pull(old_skb, sizeof(struct iphdr));
++  skb_pull(old_skb, v6packet_l3size - sizeof(struct iphdr));
+   l3_infrag_payload_len -= tailTruncSize;
+   skb_reset_mac_header(old_skb);
+   skb_reset_network_header(old_skb);

@@ -1,0 +1,220 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: let BPDUs through in yt921x-8021q mode
+
+In yt921x-8021q mode frames to 01:80:c2:00:00:00 do not reach the host,
+and STP cannot run on these ports (0987, 0993). The switch does not drop
+them for their address: it traps them to the port named in
+YT921X_EXT_CPU_PORT and drops them when there is none. The mode clears
+that register: 0980 has it that with PORT_EN set the switch strips the
+802.1Q tag towards port 8. The missing tag comes from the egress C-tag
+mode 0, which the mode changes anyway; only TAG_EN has to go.
+
+On a CR8816, frames to that address sent into lan3, by the value of the
+register:
+
+ - 0, 0x0008, 0x8008, or port 9 named: none arrives;
+ - 0x4008 (PORT_EN and port 8): they arrive in the VLAN the rule of
+   0993 puts them in, the standalone one of the port (3074);
+ - 0xc008 (TAG_EN as well): they arrive, and every frame of the port
+   has the Motorcomm tag;
+ - an ACL mirror to port 8: they arrive without the port;
+ - the address table and the actions of an ACL rule: no effect.
+
+Keep PORT_EN and the port in the mode. A BPDU then reaches the host with
+the port it came in on, in a bridge or not.
+
+The other way, a BPDU the host sends in the VLAN of a port is trapped
+like one from outside and comes back. The external CPU port still takes
+frames with the Motorcomm tag, and such a frame leaves through the port
+the tag names: let the tagger send BPDUs, and nothing else, with that
+tag. The switch takes the tag on one CPU port, so a port on the other
+conduit cannot send BPDUs; the tagger says so once.
+
+A bridge without STP forwards BPDUs like any multicast. One that came in
+on a port of the switch now goes out through the other ports of the
+switch, where the switch dropped it before. One from outside the switch
+is marked for all those ports at once and is dropped, as the tag names
+one port.
+
+On a CR8816 with the NSS plane on and a host behind lan3 that sends
+BPDUs: with STP on br-lan a superior BPDU makes that host the root, and
+the bridge is the root again once the host is silent; the host gets the
+BPDUs of the bridge, 12 in 13 s; of 100 BPDUs sent on lan2 all leave
+through lan2 and none comes back. With STP off nothing is sent back to
+the host. BPDUs arrive with the port blocking, learning or disabled too.
+A VLAN-aware bridge works, a download routed from wan (PPPoE) to lan3 is
+accelerated by the firmware as before, and under the Motorcomm tag the
+register reads 0xc008 again.
+
+With lan1 and lan2 of the CR8816 joined by a cable and STP on br-lan,
+lan2 is blocking within a second and stays so, lan1 goes on to
+forwarding, the BPDUs sent on lan1, one a second, arrive on lan2, and
+there is no storm; the same after lan1 was taken down and up again.
+With STP off that cable is a broadcast storm. NAT through the NSS plane
+runs at 938 Mbit/s each way with the register set, as before.
+
+Not tried: a second switch, mstpd, RSTP, a BPDU received on a port of
+the other CPU port (the external CPU port is not a member of that
+port's VLAN), and the mode set from the device tree.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4663,8 +4663,9 @@ static int yt921x_8021q_standalone_learn
+  * it to the port's own CPU port. The port and that CPU port are members of the
+  * VLAN in either case, see yt921x_8021q_bridge_join().
+  *
+- * It does not help with 01:80:c2:00:00:00 (STP): in this mode the switch drops
+- * these on ingress whatever the rule and YT921X_RMA_CTRLn() say.
++ * BPDUs (01:80:c2:00:00:00) take the VLAN from the rule too, but not the way: the
++ * switch traps them to the port in YT921X_EXT_CPU_PORT whatever the rule and
++ * YT921X_RMA_CTRLn() say, see yt921x_8021q_mode().
+  */
+ #define YT921X_8021Q_ACL_TYPE		TC_QUERY_CAPS	/* no tc rule has it */
+ 
+@@ -4794,13 +4795,17 @@ static int yt921x_8021q_mode(struct yt92
+ 	int err = 0;
+ 	int res;
+ 
+-	/* In 8021q mode port 8 is an ordinary port: with EXT_CPU_PORT_PORT_EN
+-	 * still set the switch strips the 802.1Q tag towards it (the CPU tag
+-	 * would carry the VLAN), and the tagger gets untagged frames.
+-	 */
+-	ctrl = on ? 0 : YT921X_EXT_CPU_PORT_TAG_EN |
+-		       YT921X_EXT_CPU_PORT_PORT_EN |
+-		       YT921X_EXT_CPU_PORT_PORT(priv->ext_cpu_port);
++	/* No Motorcomm tag in 8021q mode, but the port stays enabled as the
++	 * external CPU port: it is where the switch traps BPDUs to, and without
++	 * one it drops them. They get their 802.1Q tag like any other frame.
++	 * The port also goes on taking frames with the Motorcomm tag, which is
++	 * how the tagger sends BPDUs: in a VLAN they would be trapped as well
++	 * and come back.
++	 */
++	ctrl = YT921X_EXT_CPU_PORT_PORT_EN |
++	       YT921X_EXT_CPU_PORT_PORT(priv->ext_cpu_port);
++	if (!on)
++		ctrl |= YT921X_EXT_CPU_PORT_TAG_EN;
+ 	res = yt921x_reg_write(priv, YT921X_EXT_CPU_PORT, ctrl);
+ 	if (res && on)
+ 		return res;
+@@ -5504,6 +5509,18 @@ restore:
+ 	return res;
+ }
+ 
++static int
++yt921x_dsa_connect_tag_protocol(struct dsa_switch *ds,
++				enum dsa_tag_protocol proto)
++{
++	struct yt921x_8021q_tagger_data *tagger_data = ds->tagger_data;
++
++	if (proto == DSA_TAG_PROTO_YT921X_8021Q)
++		tagger_data->ext_cpu_port = to_yt921x_priv(ds)->ext_cpu_port;
++
++	return 0;
++}
++
+ static void yt921x_dsa_teardown(struct dsa_switch *ds)
+ {
+ 	if (!ds->tag_8021q_ctx)
+@@ -6892,6 +6909,7 @@ static const struct dsa_switch_ops yt921
+ 	.get_tag_protocol	= yt921x_dsa_get_tag_protocol,
+ 	.preferred_default_local_cpu_port = yt921x_dsa_preferred_default_local_cpu_port,
+ 	.change_tag_protocol	= yt921x_dsa_change_tag_protocol,
++	.connect_tag_protocol	= yt921x_dsa_connect_tag_protocol,
+ 	.tag_8021q_vlan_add	= yt921x_dsa_tag_8021q_vlan_add,
+ 	.tag_8021q_vlan_del	= yt921x_dsa_tag_8021q_vlan_del,
+ 	.teardown		= yt921x_dsa_teardown,
+--- a/include/linux/dsa/yt921x.h
++++ b/include/linux/dsa/yt921x.h
+@@ -7,12 +7,14 @@
+ 
+ #define YT921X_8021Q_MSTI_NUM	16
+ 
+-/* yt921x-8021q: what the tagger needs to find a port that receives in a VLAN
+- * of a VLAN-aware bridge with MST. Written by the switch driver under RTNL,
+- * read by the tagger without a lock; an MSTI is announced for a VLAN after
+- * the ports of that MSTI.
++/* yt921x-8021q: what the tagger needs to send BPDUs, and to find a port that
++ * receives in a VLAN of a VLAN-aware bridge with MST. Written by the switch
++ * driver under RTNL, read by the tagger without a lock; an MSTI is announced
++ * for a VLAN after the ports of that MSTI.
+  */
+ struct yt921x_8021q_tagger_data {
++	/* the CPU port that takes the Motorcomm tag; set once, on connect */
++	u8 ext_cpu_port;
+ 	/* ports learning or forwarding in the MSTI; unused for MSTI 0 */
+ 	u16 msti_rx_ports[YT921X_8021Q_MSTI_NUM];
+ 	u8 vid_msti[VLAN_N_VID];
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -25,6 +25,12 @@
+ 
+ #define YT921X_8021Q_NAME "yt921x-8021q"
+ 
++/* The Motorcomm tag, see tag_yt921x.c */
++#define YT921X_TAG_LEN			8
++#define YT921X_TAG_PRIO_M		GENMASK(10, 8)
++#define YT921X_TAG_CODE_EN		BIT(7)
++#define YT921X_TAG_PORT_EN		BIT(15)
++
+ /* @dev's own 802.1Q upper with this VID, if any. */
+ static struct net_device *yt921x_8021q_vlan_upper_of(struct net_device *dev,
+ 						     __be16 proto, u16 vid)
+@@ -59,6 +65,46 @@ static bool yt921x_8021q_upper_tagged(st
+ 	       yt921x_8021q_vlan_upper_of(netdev, htons(ETH_P_8021Q), tci);
+ }
+ 
++/* A BPDU. In the port's VLAN the switch would trap it like one from outside and
++ * send it back; only the Motorcomm tag gets it out of the port. The switch
++ * takes that tag on one CPU port.
++ */
++static struct sk_buff *yt921x_8021q_xmit_bpdu(struct sk_buff *skb,
++					      struct net_device *netdev)
++{
++	struct dsa_port *dp = dsa_user_to_port(netdev);
++	struct yt921x_8021q_tagger_data *tagger_data = dp->ds->tagger_data;
++	__be16 *tag;
++
++	/* Marked by the bridge for all its ports in this switch: a BPDU from
++	 * outside it, with STP off. The tag names one port, so drop it. One that
++	 * came in on another port of the switch is not marked and goes out.
++	 */
++	if (skb->offload_fwd_mark)
++		return NULL;
++
++	if (!tagger_data || dp->cpu_dp->index != tagger_data->ext_cpu_port) {
++		netdev_warn_once(netdev,
++				 "yt921x-8021q: cannot send BPDUs through conduit %s, STP does not work on this port\n",
++				 dsa_port_to_conduit(dp)->name);
++		return NULL;
++	}
++
++	if (skb_cow_head(skb, YT921X_TAG_LEN))
++		return NULL;
++
++	skb_push(skb, YT921X_TAG_LEN);
++	dsa_alloc_etype_header(skb, YT921X_TAG_LEN);
++
++	tag = dsa_etype_header_pos_tx(skb);
++	tag[0] = htons(ETH_P_YT921X);
++	tag[1] = 0;
++	tag[2] = htons(YT921X_TAG_CODE_EN | YT921X_TAG_PRIO_M);
++	tag[3] = htons(YT921X_TAG_PORT_EN | BIT(dp->index));
++
++	return skb;
++}
++
+ static struct sk_buff *yt921x_8021q_xmit(struct sk_buff *skb,
+ 					 struct net_device *netdev)
+ {
+@@ -71,6 +117,9 @@ static struct sk_buff *yt921x_8021q_xmit
+ 	u16 tx_vid = dsa_tag_8021q_standalone_vid(dp);
+ 	u8 pcp;
+ 
++	if (unlikely(ether_addr_equal(eth_hdr(skb)->h_dest, eth_stp_addr)))
++		return yt921x_8021q_xmit_bpdu(skb, netdev);
++
+ 	if (skb->offload_fwd_mark) {
+ 		/* The frame was marked for a bridge the port is not in: the
+ 		 * bridge queued it and the port left before it got here, or

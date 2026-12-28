@@ -1,0 +1,106 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: prefer a forwarding port for a frame of a bridge
+
+A tagger that cannot tell which port of a bridge a frame came in on hands
+it to the port that dsa_tag_8021q_find_port_by_vbid() or
+dsa_find_designated_bridge_port_by_vid() picks: the first port of the
+bridge, in the order of the device tree, that is learning or forwarding.
+
+The bridge learns from a frame that comes in on a learning port and then
+drops it (br_handle_frame_finish()), before local delivery and before
+forwarding. So while a port in front of all forwarding ones is in the
+learning state, every frame the other ports of the bridge send to the CPU
+is credited to it and lost: what is for the host, what the host routes,
+and what the bridge forwards in software. With STP that is the forward
+delay, each time such a port gets a link.
+
+Take the first forwarding port, and a learning one only if none
+forwards. The second half is what 498625a8ab2c ("net: dsa: sja1105:
+discard incoming frames in BR_STATE_LISTENING") counts on: with only
+learning ports left the frame still finds a port, the bridge learns and
+drops as 802.1D wants, and the tagger does not complain that it cannot
+decode the source port.
+
+On a switch that passes the frames of a learning port to the CPU, such a
+frame can now reach the bridge through a forwarding port. It did before
+as well whenever a forwarding port came first.
+
+On a Xiaomi CR8816 (YT9215S, yt921x-8021q, a VLAN-unaware br-lan with
+kernel STP and a forward delay of 8 s), lan1, the first port, gets a
+link while hosts sit on lan2 and lan3. For the 8 s that lan1 is
+learning, 41 of 41 pings from the router to the host on lan3 and 40 of
+40 pings back are lost, 17 of 17 new TCP connections of that host to the
+internet fail and a download it has running stops. With this change no
+ping and no connection is lost and the download goes on; the frames are
+credited to lan2, the first forwarding port. Pings between lan2 and
+lan3, which the switch forwards, pass either way, and with STP off
+nothing differs. This switch does not pass the frames of a learning port
+to the CPU, so the fallback to a learning port was not exercised. The
+other taggers that use these helpers (sja1105, vsc73xx-8021q,
+mxl862xx-8021q, qca-8021q, rtl8365mb-8021q, an8855-8021q) were compiled
+only.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/net/dsa/tag.h
++++ b/net/dsa/tag.h
+@@ -192,6 +192,7 @@ dsa_find_designated_bridge_port_by_vid(s
+ {
+ 	struct dsa_port *cpu_dp = conduit->dsa_ptr;
+ 	struct dsa_switch_tree *dst = cpu_dp->dst;
++	struct net_device *learning = NULL;
+ 	struct bridge_vlan_info vinfo;
+ 	struct net_device *user;
+ 	struct dsa_port *dp;
+@@ -221,10 +222,18 @@ dsa_find_designated_bridge_port_by_vid(s
+ 		if (err)
+ 			continue;
+ 
+-		return user;
++		/* The bridge learns from a frame that comes in on a learning
++		 * port, but does not deliver it. The frame may well be from a
++		 * forwarding port, so a learning one is only the second choice.
++		 */
++		if (dp->stp_state == BR_STATE_FORWARDING)
++			return user;
++
++		if (!learning)
++			learning = user;
+ 	}
+ 
+-	return NULL;
++	return learning;
+ }
+ 
+ /* The same for a tagger that carries the VLANs of a VLAN-aware bridge as
+--- a/net/dsa/tag_8021q.c
++++ b/net/dsa/tag_8021q.c
+@@ -510,6 +510,7 @@ dsa_tag_8021q_find_port_by_vbid(struct n
+ {
+ 	struct dsa_port *cpu_dp = conduit->dsa_ptr;
+ 	struct dsa_switch_tree *dst = cpu_dp->dst;
++	struct net_device *learning = NULL;
+ 	struct dsa_port *dp;
+ 
+ 	if (WARN_ON(!vbid))
+@@ -526,11 +527,18 @@ dsa_tag_8021q_find_port_by_vbid(struct n
+ 		if (dp->cpu_dp != cpu_dp)
+ 			continue;
+ 
+-		if (dsa_port_bridge_num_get(dp) == vbid)
++		if (dsa_port_bridge_num_get(dp) != vbid)
++			continue;
++
++		/* See dsa_find_designated_bridge_port_by_vid() */
++		if (dp->stp_state == BR_STATE_FORWARDING)
+ 			return dp->user;
++
++		if (!learning)
++			learning = dp->user;
+ 	}
+ 
+-	return NULL;
++	return learning;
+ }
+ 
+ struct net_device *dsa_tag_8021q_find_user(struct net_device *conduit,

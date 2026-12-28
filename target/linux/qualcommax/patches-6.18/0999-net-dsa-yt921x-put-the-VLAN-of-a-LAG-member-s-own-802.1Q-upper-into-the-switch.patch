@@ -1,0 +1,165 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: put the VLAN of a LAG member's own
+ 802.1Q upper into the switch
+
+In yt921x-8021q mode the VIDs that reach a member of a LAG through
+port_vlan_add are taken for the LAG's and kept out of the switch (0994,
+0997). An 802.1Q upper made on the member itself comes the same way and
+was skipped as well. But the tagger sends the frames of such an upper in
+the upper's VLAN, and the port is not a member of that: nothing left the
+port, neither while it was in the LAG nor after it had left, as nothing
+puts the VLAN into the switch later.
+
+The upper itself is announced in port_prechangeupper. Put its VLAN into
+the switch there when the port is a LAG member, with the check a port
+outside a LAG gets, so that a VID in use is refused, and take it out
+there when the upper goes: the core does not ask for that while the LAG
+has the same VID.
+
+On a CR8816 with lan2 in an active-backup bond and lan2.30 made on it:
+of 200 broadcasts sent on lan2.30 none left through lan2, in the bond or
+after leaving it. With the change 200 did both times, and the Mac behind
+lan2 counted 204 and 201. A VID in use is refused with -EBUSY. An upper
+made before the port joined the bond worked before and does now. With
+the same VID on the bond and on the member, making and deleting either
+leaves the VLAN entry right. Not tried: frames received on such an
+upper, and the team driver.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4122,47 +4122,60 @@ out:
+ 	return res;
+ }
+ 
++/* While a bond takes a port in, it hands over its VIDs before it sets IFF_SLAVE,
++ * which netif_is_lag_port() wants, but after IFF_BONDING.
++ */
++static bool yt921x_8021q_is_lag_port(const struct net_device *user)
++{
++	return netif_is_lag_port(user) || user->priv_flags & IFF_BONDING;
++}
++
++/* The VLAN of an 802.1Q upper of @port, see yt921x_8021q_vlan_sync() */
++static int yt921x_8021q_upper_add(struct yt921x_priv *priv, int port, u16 vid,
++				  struct netlink_ext_ack *extack)
++{
++	u8 owner = priv->tag_8021q_upper[vid];
++	int res;
++
++	res = yt921x_8021q_vid_check(priv, port, vid, NULL, extack);
++	if (res)
++		return res;
++
++	priv->tag_8021q_upper[vid] = port + 1;
++	res = yt921x_8021q_vlan_sync(priv, vid);
++	if (res) {
++		priv->tag_8021q_upper[vid] = owner;
++		yt921x_8021q_vlan_sync(priv, vid);
++	}
++
++	return res;
++}
++
+ static int
+ yt921x_8021q_port_vlan_add(struct yt921x_priv *priv, int port,
+ 			   const struct switchdev_obj_port_vlan *vlan,
+ 			   struct netlink_ext_ack *extack)
+ {
+-	struct net_device *user;
+ 	u16 vid = vlan->vid;
+-	u8 owner;
+ 	int res;
+ 
+ 	/* VID 0, priority tags: the switch takes them as untagged */
+ 	if (!vid)
+ 		return 0;
+ 
+-	/* A VLAN on top of a LAG, see yt921x_8021q_lag_member(). While a bond
+-	 * takes the port in, it hands over its VIDs before it sets IFF_SLAVE,
+-	 * which netif_is_lag_port() wants, but after IFF_BONDING.
++	/* A VLAN on top of a LAG, see yt921x_8021q_lag_member(), or one on the
++	 * member itself: nothing tells them apart here, the latter comes
++	 * through yt921x_8021q_lag_member_upper()
+ 	 */
+-	user = dsa_to_port(&priv->ds, port)->user;
+ 	if (!vlan->obj.orig_dev &&
+-	    (netif_is_lag_port(user) || user->priv_flags & IFF_BONDING))
++	    yt921x_8021q_is_lag_port(dsa_to_port(&priv->ds, port)->user))
+ 		return 0;
+ 
+ 	mutex_lock(&priv->reg_lock);
+-	if (vlan->obj.orig_dev) {
++	if (vlan->obj.orig_dev)
+ 		res = yt921x_8021q_bridge_vlan_add(priv, port, vlan, extack);
+-		goto out;
+-	}
+-
+-	res = yt921x_8021q_vid_check(priv, port, vid, NULL, extack);
+-	if (res)
+-		goto out;
+-
+-	owner = priv->tag_8021q_upper[vid];
+-	priv->tag_8021q_upper[vid] = port + 1;
+-	res = yt921x_8021q_vlan_sync(priv, vid);
+-	if (res) {
+-		priv->tag_8021q_upper[vid] = owner;
+-		yt921x_8021q_vlan_sync(priv, vid);
+-	}
+-out:
++	else
++		res = yt921x_8021q_upper_add(priv, port, vid, extack);
+ 	mutex_unlock(&priv->reg_lock);
+ 
+ 	return res;
+@@ -5241,6 +5254,36 @@ out:
+ 	return res;
+ }
+ 
++/* An 802.1Q upper of the member itself, not of the LAG. port_vlan_add takes its
++ * VID for one of the LAG's, but the tagger sends the frames of the upper in its
++ * VLAN, and the port keeps the upper when it leaves the LAG. As this is where
++ * the upper is known, put the VLAN into the switch here, or refuse the upper if
++ * the VID is taken, as on a port outside a LAG. Take it out here as well: the
++ * core does not ask for that while the LAG has the same VID.
++ */
++static int
++yt921x_8021q_lag_member_upper(struct yt921x_priv *priv, int port,
++			      const struct net_device *upper, bool linking,
++			      struct netlink_ext_ack *extack)
++{
++	struct switchdev_obj_port_vlan vlan = {
++		.vid = vlan_dev_vlan_id(upper),
++	};
++	int res;
++
++	if (!vlan.vid || vlan_dev_vlan_proto(upper) != htons(ETH_P_8021Q))
++		return 0;
++
++	if (!linking)
++		return yt921x_8021q_port_vlan_del(priv, port, &vlan);
++
++	mutex_lock(&priv->reg_lock);
++	res = yt921x_8021q_upper_add(priv, port, vlan.vid, extack);
++	mutex_unlock(&priv->reg_lock);
++
++	return res;
++}
++
+ /* yt921x-8021q: refuse a bridge across both conduits where the error
+  * reaches the user (ip link, netifd), see
+  * yt921x_8021q_bridge_conduit_check(). A taken VID of a VLAN-aware bridge
+@@ -5259,6 +5302,12 @@ yt921x_dsa_port_prechangeupper(struct ds
+ 	if (netif_is_lag_master(upper))
+ 		return yt921x_8021q_lag_member(priv, port, info->linking);
+ 
++	if (is_vlan_dev(upper) &&
++	    yt921x_8021q_is_lag_port(dsa_to_port(ds, port)->user))
++		return yt921x_8021q_lag_member_upper(priv, port, upper,
++						     info->linking,
++						     info->info.extack);
++
+ 	if (!info->linking || !netif_is_bridge_master(upper))
+ 		return 0;
+ 

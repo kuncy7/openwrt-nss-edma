@@ -1,0 +1,82 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: skip the VIDs of a bond while it takes a
+ port in
+
+In yt921x-8021q mode the VIDs on top of a LAG are kept out of the switch
+(0994), and yt921x_8021q_port_vlan_add() knows them by
+netif_is_lag_port(). A bond hands its VIDs to a new member before it
+sets IFF_SLAVE, so they are checked like the port's own, and the port is
+refused with -EBUSY whenever the bond holds a VID that a VLAN-aware
+bridge of the switch has as well:
+
+ - the bond joined that bridge before the first switch port did (with a
+   switch port there first, DSA takes the bridge VLANs of the bond
+   itself and the bond holds none);
+ - the bond is in another VLAN-aware bridge;
+ - there is a VLAN interface on the bond.
+
+IFF_BONDING is set before the VIDs are handed over and cleared when the
+port is released or the enslaving fails: go by it too. When the port
+leaves, the bond takes its VIDs back after the unlink, and
+yt921x_8021q_port_vlan_del() only removes a VID the port owns.
+
+The team driver hands over its VIDs first as well and marks the port
+only afterwards, with nothing to go by: a port is still refused there in
+these cases. The loop in yt921x_8021q_lag_member() that frees the VIDs
+is for team alone now.
+
+A VLAN interface made on a port while it is a member is kept out of the
+switch in the same way, and is not put there when the port leaves the
+LAG.
+
+On a CR8816, "ip link set lan2 master bond0" in the three cases: refused
+without the change ("VID is already a VLAN of a VLAN-aware bridge",
+"Couldn't add bond vlan ids"), accepted with it. A bond without VIDs,
+and one that joins the bridge after lan1, are accepted either way; a
+VLAN interface on lan2 itself is refused either way while its VID is in
+use, and accepted otherwise. With the bond in a VLAN-aware bridge before
+lan1 and a Mac behind lan2, 200 broadcasts of the host leave through
+lan2 and the frames of the Mac arrive. Not tried: the team driver, LACP
+and tagged frames in these cases.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -4127,6 +4127,7 @@ yt921x_8021q_port_vlan_add(struct yt921x
+ 			   const struct switchdev_obj_port_vlan *vlan,
+ 			   struct netlink_ext_ack *extack)
+ {
++	struct net_device *user;
+ 	u16 vid = vlan->vid;
+ 	u8 owner;
+ 	int res;
+@@ -4135,9 +4136,13 @@ yt921x_8021q_port_vlan_add(struct yt921x
+ 	if (!vid)
+ 		return 0;
+ 
+-	/* A VLAN on top of a LAG, see yt921x_8021q_lag_member() */
++	/* A VLAN on top of a LAG, see yt921x_8021q_lag_member(). While a bond
++	 * takes the port in, it hands over its VIDs before it sets IFF_SLAVE,
++	 * which netif_is_lag_port() wants, but after IFF_BONDING.
++	 */
++	user = dsa_to_port(&priv->ds, port)->user;
+ 	if (!vlan->obj.orig_dev &&
+-	    netif_is_lag_port(dsa_to_port(&priv->ds, port)->user))
++	    (netif_is_lag_port(user) || user->priv_flags & IFF_BONDING))
+ 		return 0;
+ 
+ 	mutex_lock(&priv->reg_lock);
+@@ -5212,8 +5217,10 @@ static int yt921x_8021q_lag_member(struc
+ 
+ 	res = yt921x_reg_write(priv, YT921X_PORTn_IGR_TPID(port), 0);
+ 
+-	/* The bond gave the port its VIDs before this, and they went into the
+-	 * switch: free them for the next member
++	/* The team driver gave the port its VIDs before this, with nothing to
++	 * tell them from the port's own, and they went into the switch: free
++	 * them for the next member. Those of a bond do not get there, see
++	 * yt921x_8021q_port_vlan_add().
+ 	 */
+ 	for (int vid = 1; !res && vid < VLAN_N_VID; vid++) {
+ 		if (priv->tag_8021q_upper[vid] != port + 1 ||

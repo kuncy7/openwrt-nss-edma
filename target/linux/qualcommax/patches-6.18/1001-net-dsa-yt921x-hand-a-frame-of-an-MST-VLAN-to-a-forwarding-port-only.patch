@@ -1,0 +1,63 @@
+From: Rui Cao <i@udp0.com>
+Subject: [PATCH] net: dsa: yt921x: hand a frame of an MST VLAN to a forwarding
+ port only
+
+For a VLAN in an MST instance other than the CST the tagger takes a port
+from msti_rx_ports, which 0992 fills with the ports that learn or
+forward in the instance. With MST the bridge goes by the state of the
+VLAN on the port: it learns from a frame on a learning one and drops it.
+So a port that is learning in the instance and comes first takes the
+frames of the others, as in the generic helpers. Keep only forwarding
+ports in the table.
+
+Without a forwarding port in the instance the tagger goes on to the
+lookup by the state in the CST, as it did when the table was empty.
+
+On a CR8816 with VLAN 1 of a VLAN-aware br-lan in MSTI 1 and lan1 set to
+learning there for 8 s: 40 of 40 pings from the router to a host on
+lan3, 38 of 39 back and 16 of 16 new TCP connections of that host are
+lost, and a download it has running stops. None is lost with this
+change, and the download goes on. With lan1, lan2 and lan3 all learning
+in the instance the switch passes none of their frames to the CPU, and
+the kernel log stays quiet.
+
+Signed-off-by: Rui Cao <i@udp0.com>
+---
+--- a/drivers/net/dsa/yt921x.c
++++ b/drivers/net/dsa/yt921x.c
+@@ -3609,7 +3609,10 @@ yt921x_mst_state_write(struct yt921x_pri
+ 	if (tagger_data) {
+ 		u16 ports = tagger_data->msti_rx_ports[msti] & ~BIT(port);
+ 
+-		if (state == BR_STATE_LEARNING || state == BR_STATE_FORWARDING)
++		/* Not a learning one: the bridge would not deliver a frame
++		 * that the tagger hands to it
++		 */
++		if (state == BR_STATE_FORWARDING)
+ 			ports |= BIT(port);
+ 		WRITE_ONCE(tagger_data->msti_rx_ports[msti], ports);
+ 	}
+--- a/include/linux/dsa/yt921x.h
++++ b/include/linux/dsa/yt921x.h
+@@ -15,7 +15,7 @@
+ struct yt921x_8021q_tagger_data {
+ 	/* the CPU port that takes the Motorcomm tag; set once, on connect */
+ 	u8 ext_cpu_port;
+-	/* ports learning or forwarding in the MSTI; unused for MSTI 0 */
++	/* ports forwarding in the MSTI; unused for MSTI 0 */
+ 	u16 msti_rx_ports[YT921X_8021Q_MSTI_NUM];
+ 	u8 vid_msti[VLAN_N_VID];
+ };
+--- a/net/dsa/tag_yt921x_8021q.c
++++ b/net/dsa/tag_yt921x_8021q.c
+@@ -189,8 +189,8 @@ static struct net_device *yt921x_8021q_f
+ }
+ 
+ /* A port of a VLAN-aware bridge that has the VLAN, to hand a frame received in
+- * it to. The bridge drops the frame if that port is blocked, so with the VLAN
+- * in an MST instance other than the CST take one that is not blocked there;
++ * it to. The bridge drops the frame if that port is blocked or learning, so with
++ * the VLAN in an MST instance other than the CST take one that forwards there;
+  * its state in the CST says nothing about this VLAN then.
+  */
+ static struct net_device *yt921x_8021q_find_bridge_port(struct net_device *conduit,

@@ -193,7 +193,7 @@ Signed-off-by: Stanislaw Pal <kuncy7@gmail.com>
 +		/* 256b desc TLV + 4b(rounded) Pad + 30byte max nwifi header +
 +		 * 18byte mesh hdr + 8byte snap + 1500 eth payload
 +		 */
-+		.rxdma_nss_refill_ring_size = 1816,
++		.rxdma_nss_refill_ring_size = 2048,
 +		.rxdma_err_dst_ring_size = 1024,
 +		.rxdma_mon_status_ring_size = 512,
 +		.rxdma_monitor_buf_ring_size = 128,

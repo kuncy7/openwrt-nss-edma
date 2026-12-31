@@ -388,5 +388,5 @@
 	memory-region = <&q6_region_qcn6122_1>, <&q6_region_ipq5018>, <&m3_dump_qcn6122_1>;
 	memory-region-names = "q6-region", "m3-region", "m3-dump";
 
-	ieee80211-freq-limit = <5150000 5730000>;
+	ieee80211-freq-limit = <5150000 5850000>;
 };

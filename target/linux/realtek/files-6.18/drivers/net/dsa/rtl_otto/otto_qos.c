@@ -47,8 +47,8 @@
 #define RTL839X_RMK_PORT_DEI_TAG_CTRL(p)	(0x6A9C + (((p >> 5) << 2)))
 #define RTL839X_PRI_SEL_IPRI_REMAP		(0x1080)
 #define RTL838X_PRI_SEL_IPRI_REMAP		(0x5F8C)
-#define RTL838X_PRI_SEL_OPRI_DEI0_REMAP		(0x5F90)
-#define RTL838X_PRI_SEL_OPRI_DEI1_REMAP		(0x5F94)
+#define RTL930X_PRI_SEL_REMAP_IPRI_CFI0		(0x9AF4)
+#define RTL931X_PRI_SEL_REMAP_IPRI_CFI0		(0x9024)
 #define RTL839X_PRI_SEL_DEI2DP_REMAP		(0x10EC)
 #define RTL839X_RMK_DEI_CTRL			(0x6AA4)
 #define RTL839X_WRED_PORT_THR_CTRL(i)		(0x6084 + ((i) << 2))
@@ -154,7 +154,6 @@ static const struct otto_qos_trust otto_qos_93xx_trust[] = {
 
 static int otto_qos_max_available_queue[] = {0, 1, 2, 3, 4, 5, 6, 7};
 static int otto_qos_default_queue_weights[] = {1, 1, 1, 1, 1, 1, 1, 1};
-static int dot1p_priority_remapping[] = {0, 1, 2, 3, 4, 5, 6, 7};
 
 u32 otto_qos_838x_get_egress_rate(struct otto_dsa_priv *priv, int port)
 {
@@ -459,6 +458,20 @@ static void otto_qos_838x_set_fc_thresholds(struct otto_dsa_priv *priv)
 			   RTL838X_FC_P_EGR_THR_SET(cpu_port, 1));
 }
 
+/* The table for the inner tag, two on RTL93xx for CFI 0 and 1, is followed by those for the outer
+ * tag with DEI 0 and 1. After reset they swap PCP 0 and 1.
+ */
+static void otto_qos_remap_pcp(struct otto_dsa_priv *priv, int ipri_remap, int num_tables)
+{
+	u32 v = 0;
+
+	for (int pcp = 0; pcp < MAX_PRIOS; pcp++)
+		v |= pcp << (pcp * 3);
+
+	for (int i = 0; i < num_tables; i++)
+		regmap_write(priv->map, ipri_remap + i * 4, v);
+}
+
 static void otto_qos_838x_init(struct otto_dsa_priv *priv)
 {
 	u32 v = 0;
@@ -489,13 +502,7 @@ static void otto_qos_838x_init(struct otto_dsa_priv *priv)
 	regmap_write(priv->map, RTL838X_RMK_OPRI_CTRL, v);
 	regmap_write(priv->map, RTL838X_RMK_IPRI_CTRL, v);
 
-	v = 0;
-	for (int p = 0; p < 8; p++)
-		v |= (dot1p_priority_remapping[p] & 0x7) << (p * 3);
-	regmap_write(priv->map, RTL838X_PRI_SEL_IPRI_REMAP, v);
-	/* The outer tag as well, with and without DEI; their reset swaps PCP 0 and 1 */
-	regmap_write(priv->map, RTL838X_PRI_SEL_OPRI_DEI0_REMAP, v);
-	regmap_write(priv->map, RTL838X_PRI_SEL_OPRI_DEI1_REMAP, v);
+	otto_qos_remap_pcp(priv, RTL838X_PRI_SEL_IPRI_REMAP, 3);
 
 	/*
 	 * On all ports set scheduler type to WFQ. WFQ needs the egress leaky bucket of the
@@ -547,11 +554,7 @@ static void otto_qos_839x_init(struct otto_dsa_priv *priv)
 				  BIT(port % 32), BIT(port % 32));
 	}
 
-	/* Remap dot1p priorities to internal priority, for this the outer tag needs be re-marked */
-	v = 0;
-	for (int p = 0; p < 8; p++)
-		v |= (dot1p_priority_remapping[p] & 0x7) << (p * 3);
-	regmap_write(priv->map, RTL839X_PRI_SEL_IPRI_REMAP, v);
+	otto_qos_remap_pcp(priv, RTL839X_PRI_SEL_IPRI_REMAP, 3);
 
 	/* Configure Drop Precedence for Drop Eligible Indicator (DEI)
 	 * Index 0: 0
@@ -577,9 +580,9 @@ static void otto_qos_839x_init(struct otto_dsa_priv *priv)
 	for (int q = 0; q < 8; q++) {
 		regmap_write(priv->map, RTL839X_WRED_QUEUE_THR_CTRL(q, 0),
 			     255 << 24 | 78 << 12 | 68);
-		regmap_write(priv->map, RTL839X_WRED_QUEUE_THR_CTRL(q, 0),
+		regmap_write(priv->map, RTL839X_WRED_QUEUE_THR_CTRL(q, 1),
 			     255 << 24 | 74 << 12 | 64);
-		regmap_write(priv->map, RTL839X_WRED_QUEUE_THR_CTRL(q, 0),
+		regmap_write(priv->map, RTL839X_WRED_QUEUE_THR_CTRL(q, 2),
 			     255 << 24 | 70 << 12 | 60);
 	}
 }
@@ -635,7 +638,7 @@ void otto_qos_queue_sched_reset(struct otto_dsa_priv *priv, int port)
 					   false);
 }
 
-static void otto_qos_930x_set_scheduling_queue_weights(struct otto_dsa_priv *priv)
+static void otto_qos_set_scheduling_queue_weights(struct otto_dsa_priv *priv)
 {
 	struct dsa_port *dp;
 
@@ -835,13 +838,14 @@ static int otto_qos_930x_red_set(struct otto_dsa_priv *priv, int port,
 static void otto_qos_930x_init(struct otto_dsa_priv *priv)
 {
 	otto_qos_930x_prio2queue_matrix(priv, otto_qos_max_available_queue);
+	otto_qos_remap_pcp(priv, RTL930X_PRI_SEL_REMAP_IPRI_CFI0, 4);
 
 	/* configure priority weights */
 	for (int group = 0; group < ARRAY_SIZE(otto_qos_93xx_trust); group++)
 		regmap_write(priv->map, RTL930X_PRI_SEL_TBL_CTRL(group),
 			     otto_qos_93xx_trust_weights(&otto_qos_93xx_trust[group]));
 
-	otto_qos_930x_set_scheduling_queue_weights(priv);
+	otto_qos_set_scheduling_queue_weights(priv);
 	otto_qos_930x_set_fc_thresholds(priv);
 }
 
@@ -938,17 +942,10 @@ static int otto_qos_931x_red_set(struct otto_dsa_priv *priv, int port,
 	return otto_qos_red_set(priv, port, p, &otto_qos_931x_red_ops);
 }
 
-static void otto_qos_931x_set_scheduling_queue_weights(struct otto_dsa_priv *priv)
-{
-	struct dsa_port *dp;
-
-	dsa_switch_for_each_user_port(dp, priv->ds)
-		otto_qos_queue_sched_reset(priv, dp->index);
-}
-
 static void otto_qos_931x_init(struct otto_dsa_priv *priv)
 {
 	otto_qos_931x_prio2queue_matrix(priv, otto_qos_max_available_queue);
+	otto_qos_remap_pcp(priv, RTL931X_PRI_SEL_REMAP_IPRI_CFI0, 4);
 
 	/* configure priority weights */
 	for (int group = 0; group < ARRAY_SIZE(otto_qos_93xx_trust); group++) {
@@ -957,7 +954,7 @@ static void otto_qos_931x_init(struct otto_dsa_priv *priv)
 		regmap_write(priv->map, RTL931X_PRI_SEL_TBL_CTRL(group), 0);
 	}
 
-	otto_qos_931x_set_scheduling_queue_weights(priv);
+	otto_qos_set_scheduling_queue_weights(priv);
 }
 
 const struct otto_qos_cfg otto_qos_931x_cfg = {
@@ -993,7 +990,9 @@ static void otto_qos_port_set_group(struct otto_dsa_priv *priv, int port, int gr
 			   group << RTL93XX_PORT_TBL_IDX_CTRL_IDX_OFFSET(port));
 }
 
-/* The user ports exist before qos_init(): DSA reads the DSCP map and apptrust can be set */
+/* Set defaults during switch setup. DSA can read the DSCP map and
+ * configure apptrust before otto_qos_init() runs.
+ */
 void otto_qos_setup(struct dsa_switch *ds)
 {
 	struct otto_dsa_priv *priv = ds->priv;
@@ -1013,6 +1012,13 @@ void otto_qos_setup(struct dsa_switch *ds)
 		otto_qos_prio_set(priv, priv->qos->pri_sel_remap_dscp, dscp, dscp >> 3);
 
 	ds->dscp_prio_mapping_is_global = true;
+}
+
+/* Apply chip-specific hardware defaults after dsa_register_switch(). */
+void otto_qos_init(struct otto_dsa_priv *priv)
+{
+	if (priv->qos->init)
+		priv->qos->init(priv);
 }
 
 int otto_qos_port_get_default_prio(struct dsa_switch *ds, int port)

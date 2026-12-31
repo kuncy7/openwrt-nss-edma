@@ -37,6 +37,23 @@
 #include "otto_tc.h"
 #include "otto_vlan.h"
 
+/* Switch interrupts */
+#define RTL838X_IMR_GLB				(0x1100)
+#define RTL838X_IMR_PORT_LINK_STS_CHG		(0x1104)
+#define RTL838X_ISR_GLB_SRC			(0x1148)
+#define RTL838X_ISR_PORT_LINK_STS_CHG		(0x114C)
+#define RTL839X_IMR_GLB				(0x0064)
+#define RTL839X_IMR_PORT_LINK_STS_CHG		(0x0068)
+#define RTL839X_ISR_GLB_SRC			(0x009c)
+#define RTL839X_ISR_PORT_LINK_STS_CHG		(0x00a0)
+#define RTL930X_IMR_GLB				(0xC628)
+#define RTL930X_IMR_PORT_LINK_STS_CHG		(0xC62C)
+#define RTL930X_ISR_GLB				(0xC658)
+#define RTL930X_ISR_PORT_LINK_STS_CHG		(0xC660)
+#define RTL931X_IMR_PORT_LINK_STS_CHG		(0x126C)
+#define RTL931X_ISR_GLB_SRC			(0x12B4)
+#define RTL931X_ISR_PORT_LINK_STS_CHG		(0x12B8)
+
 int otto_dsa_port_from_netdev(const struct net_device *dev, struct otto_dsa_priv *priv)
 {
 	/* Is the lower network device a DSA user network device of our RTL930X-switch?
@@ -96,6 +113,22 @@ static void otto_dsa_port_set_host_flood(struct dsa_switch *ds, int port, bool u
 	otto_l2_port_sync_uc_lm(priv, port);
 }
 
+static void otto_dsa_static_move_setup(struct otto_dsa_priv *priv)
+{
+	/* Forward static FDB moves on standalone ports and trunks
+	 * until they join a bridge.
+	 */
+	for (int i = 0; i <= priv->r->cpu_port; i++)
+		otto_l2_port_action_set(priv, priv->l2->port_static_mv_act, i,
+					OTTO_L2_ACTION_FORWARD);
+
+	if (priv->l2->trk_static_mv_act) {
+		for (int i = 0; i < priv->lag->num_lag_ids; i++)
+			otto_l2_port_action_set(priv, priv->l2->trk_static_mv_act, i,
+						OTTO_L2_ACTION_FORWARD);
+	}
+}
+
 static int otto_dsa_83xx_setup(struct dsa_switch *ds)
 {
 	struct otto_dsa_priv *priv = ds->priv;
@@ -114,21 +147,16 @@ static int otto_dsa_83xx_setup(struct dsa_switch *ds)
 	for (int i = 0; i < priv->r->cpu_port; i++) {
 		if (priv->ports[i].phy || priv->ports[i].has_pcs) {
 			priv->ports[i].pm = BIT_ULL(priv->r->cpu_port);
-			priv->r->traffic_set(priv, i, BIT_ULL(i));
+			priv->iso->set(priv, i, BIT_ULL(i));
 			otto_l2_port_sync_uc_lm(priv, i);
 			otto_l2_port_set_salrn(priv, i, false);
 		}
 	}
-	priv->r->traffic_set(priv, priv->r->cpu_port, BIT_ULL(priv->r->cpu_port));
+	priv->iso->set(priv, priv->r->cpu_port, BIT_ULL(priv->r->cpu_port));
 
-	/* For standalone ports, forward packets even if a static fdb
-	 * entry for the source address exists on another port.
-	 */
-	for (int i = 0; i <= priv->r->cpu_port; i++)
-		otto_l2_port_action_set(priv, priv->l2->port_static_mv_act, i,
-					OTTO_L2_ACTION_FORWARD);
+	otto_dsa_static_move_setup(priv);
 
-	priv->r->print_matrix(priv);
+	priv->iso->print_matrix(priv);
 	otto_stats_init(priv);
 	otto_stats_init_counters(priv);
 
@@ -149,7 +177,7 @@ static int otto_dsa_83xx_setup(struct dsa_switch *ds)
 	 */
 	regmap_write(priv->map, priv->l2->self_mac_trap_ctrl, 0x2);
 
-	err = priv->pie->init(priv);
+	err = otto_pie_init(priv);
 	if (err)
 		return err;
 
@@ -160,6 +188,8 @@ static int otto_dsa_83xx_setup(struct dsa_switch *ds)
 	}
 
 	otto_led_init(priv);
+
+	otto_qos_setup(ds);
 
 	return 0;
 }
@@ -183,13 +213,16 @@ static int otto_dsa_93xx_setup(struct dsa_switch *ds)
 	for (int i = 0; i < priv->r->cpu_port; i++) {
 		if (priv->ports[i].phy || priv->ports[i].has_pcs) {
 			priv->ports[i].pm = BIT_ULL(priv->r->cpu_port);
-			priv->r->traffic_set(priv, i, BIT_ULL(i));
+			priv->iso->set(priv, i, BIT_ULL(i));
 			otto_l2_port_sync_uc_lm(priv, i);
 			otto_l2_port_set_salrn(priv, i, false);
 		}
 	}
-	priv->r->traffic_set(priv, priv->r->cpu_port, BIT_ULL(priv->r->cpu_port));
-	priv->r->print_matrix(priv);
+	priv->iso->set(priv, priv->r->cpu_port, BIT_ULL(priv->r->cpu_port));
+
+	otto_dsa_static_move_setup(priv);
+
+	priv->iso->print_matrix(priv);
 
 	otto_stats_init(priv);
 	otto_stats_init_counters(priv);
@@ -205,7 +238,7 @@ static int otto_dsa_93xx_setup(struct dsa_switch *ds)
 	otto_l2_port_set_salrn(priv, priv->r->cpu_port, false);
 	ds->assisted_learning_on_cpu_port = true;
 
-	err = priv->pie->init(priv);
+	err = otto_pie_init(priv);
 	if (err)
 		return err;
 
@@ -233,10 +266,10 @@ static int otto_dsa_port_enable(struct dsa_switch *ds, int port, struct phy_devi
 		return 0;
 
 	/* add port to switch mask of CPU_PORT */
-	priv->r->traffic_enable(priv, priv->r->cpu_port, port);
+	priv->iso->enable(priv, priv->r->cpu_port, port);
 
 	/* add all other ports in the same bridge to switch mask of port */
-	priv->r->traffic_set(priv, port, priv->ports[port].pm);
+	priv->iso->set(priv, port, priv->ports[port].pm);
 	otto_l3_isolation_changed(priv);
 
 	return 0;
@@ -252,10 +285,10 @@ static void otto_dsa_port_disable(struct dsa_switch *ds, int port)
 		return;
 
 	/* remove port from switch mask of CPU_PORT */
-	priv->r->traffic_disable(priv, priv->r->cpu_port, port);
+	priv->iso->disable(priv, priv->r->cpu_port, port);
 
 	/* remove all other ports from switch mask of port */
-	priv->r->traffic_set(priv, port, 0);
+	priv->iso->set(priv, port, 0);
 
 	priv->ports[port].enable = false;
 	otto_l3_isolation_changed(priv);
@@ -266,50 +299,6 @@ static int otto_dsa_set_ageing_time(struct dsa_switch *ds, unsigned int msec)
 	struct otto_dsa_priv *priv = ds->priv;
 
 	return priv->l2->set_ageing_time(priv, msec);
-}
-
-static void otto_dsa_update_port_member(struct otto_dsa_priv *priv, int port,
-					const struct net_device *bridge_dev, bool join)
-					__must_hold(&priv->reg_mutex)
-{
-	struct dsa_port *dp = dsa_to_port(priv->ds, port);
-	struct otto_dsa_port *p = &priv->ports[port];
-	struct dsa_port *cpu_dp = dp->cpu_dp;
-	u64 port_mask = BIT_ULL(cpu_dp->index);
-	struct otto_dsa_port *other_p;
-	struct dsa_port *other_dp;
-	int other_port;
-	bool isolated;
-
-	dsa_switch_for_each_user_port(other_dp, priv->ds) {
-		other_port = other_dp->index;
-		other_p = &priv->ports[other_port];
-
-		if (dp == other_dp)
-			continue;
-
-		if (!dsa_port_offloads_bridge_dev(other_dp, bridge_dev))
-			continue;
-
-		isolated = p->isolated && other_p->isolated;
-
-		if (join && !isolated) {
-			port_mask |= BIT_ULL(other_port);
-			other_p->pm |= BIT_ULL(port);
-		} else {
-			other_p->pm &= ~BIT_ULL(port);
-		}
-
-		if (other_p->enable)
-			priv->r->traffic_set(priv, other_port, other_p->pm);
-	}
-
-	p->pm = port_mask;
-
-	if (p->enable)
-		priv->r->traffic_set(priv, port, port_mask);
-
-	otto_l3_isolation_changed(priv);
 }
 
 /* On a locked port, trap frames with an unknown source address to the CPU, so that
@@ -369,12 +358,20 @@ static void otto_dsa_sync_own_sa_trap(struct otto_dsa_priv *priv)
 				locked ? OTTO_L2_ACTION_TRAP2CPU : OTTO_L2_ACTION_FORWARD);
 }
 
+static void otto_dsa_update_port_member(struct otto_dsa_priv *priv, int port,
+					const struct net_device *bridge_dev, bool join)
+					__must_hold(&priv->reg_mutex)
+{
+	otto_iso_update_port_member(priv, port, bridge_dev, join);
+	otto_l3_isolation_changed(priv);
+}
+
 static int otto_dsa_port_bridge_join(struct dsa_switch *ds, int port, struct dsa_bridge bridge,
 				     bool *tx_fwd_offload, struct netlink_ext_ack *extack)
 {
 	struct net_device *brport = dsa_port_to_bridge_port(dsa_to_port(ds, port));
 	struct otto_dsa_priv *priv = ds->priv;
-	int proto, err;
+	int proto, group, err;
 
 	pr_debug("%s %x: %d", __func__, (u32)priv, port);
 
@@ -402,7 +399,7 @@ static int otto_dsa_port_bridge_join(struct dsa_switch *ds, int port, struct dsa
 	}
 
 	if (proto == ETH_P_8021AD) {
-		priv->r->vlan_port_qinq_set(priv, port, true);
+		priv->vlan->port_qinq_set(priv, port, true);
 		priv->ports[port].qinq = true;
 	}
 
@@ -417,6 +414,10 @@ static int otto_dsa_port_bridge_join(struct dsa_switch *ds, int port, struct dsa
 	/* The bridge moves a static entry unless it is sticky: let it see the frame */
 	otto_l2_port_action_set(priv, priv->l2->port_static_mv_act, port,
 				OTTO_L2_ACTION_TRAP2CPU);
+	group = otto_lag_find_group_from_port(priv, port);
+	if (priv->l2->trk_static_mv_act && group >= 0)
+		otto_l2_port_action_set(priv, priv->l2->trk_static_mv_act, group,
+					OTTO_L2_ACTION_TRAP2CPU);
 
 	otto_l2_port_sync_uc_lm(priv, port);
 
@@ -432,6 +433,7 @@ static int otto_dsa_port_bridge_join(struct dsa_switch *ds, int port, struct dsa
 static void otto_dsa_port_bridge_leave(struct dsa_switch *ds, int port, struct dsa_bridge bridge)
 {
 	struct otto_dsa_priv *priv = ds->priv;
+	int group;
 
 	pr_debug("%s %x: %d", __func__, (u32)priv, port);
 
@@ -440,7 +442,7 @@ static void otto_dsa_port_bridge_leave(struct dsa_switch *ds, int port, struct d
 	otto_dsa_update_port_member(priv, port, bridge.dev, false);
 
 	if (priv->ports[port].qinq) {
-		priv->r->vlan_port_qinq_set(priv, port, false);
+		priv->vlan->port_qinq_set(priv, port, false);
 		priv->ports[port].qinq = false;
 	}
 
@@ -452,6 +454,21 @@ static void otto_dsa_port_bridge_leave(struct dsa_switch *ds, int port, struct d
 
 	otto_l2_port_action_set(priv, priv->l2->port_static_mv_act, port,
 				OTTO_L2_ACTION_FORWARD);
+	group = otto_lag_find_group_from_port(priv, port);
+	if (priv->l2->trk_static_mv_act && group >= 0) {
+		bool bridged = false;
+
+		for (int i = 0; i < priv->r->cpu_port; i++) {
+			if ((priv->lags_port_members[group] & BIT_ULL(i)) &&
+			    priv->ports[i].bridged) {
+				bridged = true;
+				break;
+			}
+		}
+		if (!bridged)
+			otto_l2_port_action_set(priv, priv->l2->trk_static_mv_act, group,
+						OTTO_L2_ACTION_FORWARD);
+	}
 
 	otto_l2_port_sync_uc_lm(priv, port);
 
@@ -481,6 +498,22 @@ static int otto_dsa_port_vlan_protocol(struct dsa_switch *ds, int port, u16 prot
 
 	NL_SET_ERR_MSG_MOD(extack, "VLAN protocol can't be changed on a bridge with switch ports");
 	return -EINVAL;
+}
+
+/* Queue a recheck for the old port before FDB replaces the entry. */
+void otto_dsa_fdb_port_changed(struct otto_dsa_priv *priv, int old_port)
+				__must_hold(&priv->reg_mutex)
+{
+	otto_l3_port_changed(priv, old_port);
+}
+
+/* Queue the update after clearing the member bits and before reselecting
+ * the primary port. The caller still holds reg_mutex.
+ */
+void otto_dsa_lag_member_removed(struct otto_dsa_priv *priv, int port)
+				__must_hold(&priv->reg_mutex)
+{
+	otto_l3_port_changed(priv, port);
 }
 
 /* Drop the learnt entries of @port, in VLAN @vid, or in all of them for -1 */
@@ -604,7 +637,25 @@ static int otto_dsa_port_bridge_flags(struct dsa_switch *ds, int port,
 	return 0;
 }
 
-const struct dsa_switch_ops rtldsa_83xx_switch_ops = {
+static int otto_dsa_port_vlan_filtering(struct dsa_switch *ds, int port,
+					bool vlan_filtering,
+					struct netlink_ext_ack *extack)
+{
+	struct otto_dsa_priv *priv = ds->priv;
+	int err;
+
+	err = otto_vlan_port_filtering(ds, port, vlan_filtering, extack);
+	if (err)
+		return err;
+
+	otto_l3_bridge_changed(priv);
+	otto_l3_isolation_changed(priv);
+	otto_fdb_vlan_macs_changed(priv);
+
+	return 0;
+}
+
+static const struct dsa_switch_ops rtldsa_83xx_switch_ops = {
 	.get_tag_protocol	= otto_dsa_get_tag_protocol,
 	.setup			= otto_dsa_83xx_setup,
 
@@ -636,7 +687,7 @@ const struct dsa_switch_ops rtldsa_83xx_switch_ops = {
 	.port_fast_age		= rtldsa_port_fast_age,
 	.port_mst_state_set	= otto_stp_port_mst_state_set,
 
-	.port_vlan_filtering	= otto_vlan_port_filtering,
+	.port_vlan_filtering	= otto_dsa_port_vlan_filtering,
 	.port_vlan_protocol	= otto_dsa_port_vlan_protocol,
 	.port_vlan_add		= otto_vlan_port_add,
 	.port_vlan_del		= otto_vlan_port_del,
@@ -664,9 +715,12 @@ const struct dsa_switch_ops rtldsa_83xx_switch_ops = {
 	.cls_flower_add		= otto_tc_cls_flower_add,
 	.cls_flower_del		= otto_tc_cls_flower_del,
 	.cls_flower_stats	= otto_tc_cls_flower_stats,
+
+	.devlink_param_get	= otto_l3_devlink_param_get,
+	.devlink_param_set	= otto_l3_devlink_param_set,
 };
 
-const struct dsa_switch_ops rtldsa_93xx_switch_ops = {
+static const struct dsa_switch_ops rtldsa_93xx_switch_ops = {
 	.get_tag_protocol	= otto_dsa_get_tag_protocol,
 	.setup			= otto_dsa_93xx_setup,
 
@@ -698,7 +752,7 @@ const struct dsa_switch_ops rtldsa_93xx_switch_ops = {
 	.port_fast_age		= rtldsa_port_fast_age,
 	.port_mst_state_set	= otto_stp_port_mst_state_set,
 
-	.port_vlan_filtering	= otto_vlan_port_filtering,
+	.port_vlan_filtering	= otto_dsa_port_vlan_filtering,
 	.port_vlan_protocol	= otto_dsa_port_vlan_protocol,
 	.port_vlan_add		= otto_vlan_port_add,
 	.port_vlan_del		= otto_vlan_port_del,
@@ -708,6 +762,9 @@ const struct dsa_switch_ops rtldsa_93xx_switch_ops = {
 	.port_fdb_add		= otto_fdb_port_add,
 	.port_fdb_del		= otto_fdb_port_del,
 	.port_fdb_dump		= otto_fdb_port_dump,
+
+	.port_mdb_add		= otto_fdb_port_mdb_add,
+	.port_mdb_del		= otto_fdb_port_mdb_del,
 
 	.port_mirror_add	= otto_mirror_port_add,
 	.port_mirror_del	= otto_mirror_port_del,
@@ -724,6 +781,9 @@ const struct dsa_switch_ops rtldsa_93xx_switch_ops = {
 	.cls_flower_add		= otto_tc_cls_flower_add,
 	.cls_flower_del		= otto_tc_cls_flower_del,
 	.cls_flower_stats	= otto_tc_cls_flower_stats,
+
+	.devlink_param_get	= otto_l3_devlink_param_get,
+	.devlink_param_set	= otto_l3_devlink_param_set,
 
 	.port_get_default_prio	= otto_qos_port_get_default_prio,
 	.port_set_default_prio	= otto_qos_port_set_default_prio,
@@ -982,6 +1042,7 @@ static int otto_dsa_sw_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv->r = r;
+	priv->iso = r->iso;
 	priv->l2 = r->l2;
 	priv->lag = r->lag;
 	priv->led = r->led;
@@ -993,6 +1054,8 @@ static int otto_dsa_sw_probe(struct platform_device *pdev)
 	priv->stats = r->stats;
 	priv->storm = r->storm;
 	priv->stp = r->stp;
+	priv->tc = r->tc;
+	priv->vlan = r->vlan;
 	priv->map = syscon_node_to_regmap(dev->of_node);
 	if (IS_ERR(priv->map))
 		return dev_err_probe(dev, PTR_ERR(priv->map),
@@ -1060,6 +1123,9 @@ static int otto_dsa_sw_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	}
 
+	/* The error path cancels it even if setup() never queued it */
+	INIT_DELAYED_WORK(&priv->counters_work, otto_stats_poll_counters);
+
 	err = dsa_register_switch(priv->ds);
 	if (err) {
 		dev_err(dev, "Error registering switch: %d\n", err);
@@ -1100,8 +1166,7 @@ static int otto_dsa_sw_probe(struct platform_device *pdev)
 
 	otto_l2_get_ageing_time(priv);
 
-	if (priv->qos->init)
-		priv->qos->init(priv);
+	otto_qos_init(priv);
 
 	/* Clear all destination ports for mirror groups */
 	for (int i = 0; i < 4; i++)
@@ -1114,6 +1179,9 @@ static int otto_dsa_sw_probe(struct platform_device *pdev)
 	err = otto_l3_probe(dev, priv);
 	if (err)
 		goto err_vlan_macs;
+	err = otto_l3_devlink_register(priv);
+	if (err)
+		dev_warn(dev, "L3 devlink parameters unavailable (%d)\n", err);
 
 	otto_rma_setup_global(priv);
 
@@ -1132,9 +1200,9 @@ err_register_l3:
 	otto_dsa_switch_irq_disable(priv);
 	if (priv->link_state_irq_requested)
 		free_irq(priv->link_state_irq, priv->ds);
-	cancel_delayed_work_sync(&priv->counters_work);
 	dsa_unregister_switch(priv->ds);
 err_register_switch:
+	cancel_delayed_work_sync(&priv->counters_work);
 	otto_tc_cleanup(priv);
 	destroy_workqueue(priv->wq);
 
@@ -1173,6 +1241,140 @@ static void otto_dsa_sw_remove(struct platform_device *pdev)
 
 	dev_set_drvdata(&pdev->dev, NULL);
 }
+
+static u32 rtl930x_read_debug_reg(struct otto_dsa_priv *priv, u32 reg)
+{
+	u32 val;
+
+	if (regmap_read(priv->map, reg, &val))
+		return 0;
+	return val;
+}
+
+void rtl9300_dump_debug(struct otto_dsa_priv *priv)
+{
+	u16 r = RTL930X_STAT_PRVTE_DROP_COUNTER0;
+
+	for (int i = 0; i < 10; i++) {
+		pr_debug("# %d %08x %08x %08x %08x %08x %08x %08x %08x\n", i * 8,
+			 rtl930x_read_debug_reg(priv, r),
+			 rtl930x_read_debug_reg(priv, r + 4),
+			 rtl930x_read_debug_reg(priv, r + 8),
+			 rtl930x_read_debug_reg(priv, r + 12),
+			 rtl930x_read_debug_reg(priv, r + 16),
+			 rtl930x_read_debug_reg(priv, r + 20),
+			 rtl930x_read_debug_reg(priv, r + 24),
+			 rtl930x_read_debug_reg(priv, r + 28));
+		r += 32;
+	}
+	pr_debug("# %08x %08x %08x %08x %08x\n",
+		 rtl930x_read_debug_reg(priv, r),
+		 rtl930x_read_debug_reg(priv, r + 4),
+		 rtl930x_read_debug_reg(priv, r + 8),
+		 rtl930x_read_debug_reg(priv, r + 12),
+		 rtl930x_read_debug_reg(priv, r + 16));
+	priv->iso->print_matrix(priv);
+	pr_debug("RTL930X_L2_PORT_SABLK_CTRL: %08x, RTL930X_L2_PORT_DABLK_CTRL %08x\n",
+		 rtl930x_read_debug_reg(priv, RTL930X_L2_PORT_SABLK_CTRL),
+		 rtl930x_read_debug_reg(priv, RTL930X_L2_PORT_DABLK_CTRL));
+}
+
+static const struct otto_dsa_cfg otto_dsa_838x_cfg = {
+	.switch_ops = &rtldsa_83xx_switch_ops,
+	.cpu_port = RTL838X_CPU_PORT,
+	.isr_glb_src = RTL838X_ISR_GLB_SRC,
+	.isr_port_link_sts_chg = RTL838X_ISR_PORT_LINK_STS_CHG,
+	.imr_port_link_sts_chg = RTL838X_IMR_PORT_LINK_STS_CHG,
+	.imr_glb = RTL838X_IMR_GLB,
+	.port_ignore = 0x1f,
+
+	.iso = &otto_iso_838x_cfg,
+	.l2 = &otto_l2_838x_cfg,
+	.lag = &otto_lag_838x_cfg,
+	.mac = &otto_mac_838x_cfg,
+	.led = &otto_led_838x_cfg,
+	.mirror = &otto_mirror_838x_cfg,
+	.pie = &otto_pie_838x_cfg,
+	.qos = &otto_qos_838x_cfg,
+	.stats = &otto_stats_838x_cfg,
+	.rma = &otto_rma_838x_cfg,
+	.stp = &otto_stp_838x_cfg,
+	.tc = &otto_tc_838x_cfg,
+	.vlan = &otto_vlan_838x_cfg,
+};
+
+static const struct otto_dsa_cfg otto_dsa_839x_cfg = {
+	.switch_ops = &rtldsa_83xx_switch_ops,
+	.cpu_port = RTL839X_CPU_PORT,
+	.isr_glb_src = RTL839X_ISR_GLB_SRC,
+	.isr_port_link_sts_chg = RTL839X_ISR_PORT_LINK_STS_CHG,
+	.imr_port_link_sts_chg = RTL839X_IMR_PORT_LINK_STS_CHG,
+	.imr_glb = RTL839X_IMR_GLB,
+	.port_ignore = 0x3f,
+
+	.iso = &otto_iso_839x_cfg,
+	.l2 = &otto_l2_839x_cfg,
+	.lag = &otto_lag_839x_cfg,
+	.mac = &otto_mac_839x_cfg,
+	.mirror = &otto_mirror_839x_cfg,
+	.pie = &otto_pie_839x_cfg,
+	.qos = &otto_qos_839x_cfg,
+	.stats = &otto_stats_839x_cfg,
+	.rma = &otto_rma_839x_cfg,
+	.stp = &otto_stp_839x_cfg,
+	.tc = &otto_tc_839x_cfg,
+	.vlan = &otto_vlan_839x_cfg,
+};
+
+static const struct otto_dsa_cfg otto_dsa_930x_cfg = {
+	.switch_ops = &rtldsa_93xx_switch_ops,
+	.cpu_port = RTL930X_CPU_PORT,
+	.isr_glb_src = RTL930X_ISR_GLB,
+	.isr_port_link_sts_chg = RTL930X_ISR_PORT_LINK_STS_CHG,
+	.imr_port_link_sts_chg = RTL930X_IMR_PORT_LINK_STS_CHG,
+	.imr_glb = RTL930X_IMR_GLB,
+	.port_ignore = 0x3f,
+
+	.iso = &otto_iso_930x_cfg,
+	.l2 = &otto_l2_930x_cfg,
+	.lag = &otto_lag_930x_cfg,
+	.led = &otto_led_930x_cfg,
+	.mac = &otto_mac_930x_cfg,
+	.mirror = &otto_mirror_930x_cfg,
+	.pie = &otto_pie_930x_cfg,
+	.qos = &otto_qos_930x_cfg,
+	.stats = &otto_stats_930x_cfg,
+	.storm = &otto_storm_930x_cfg,
+	.rma = &otto_rma_930x_cfg,
+	.stp = &otto_stp_930x_cfg,
+	.tc = &otto_tc_930x_cfg,
+	.vlan = &otto_vlan_930x_cfg,
+};
+
+static const struct otto_dsa_cfg otto_dsa_931x_cfg = {
+	.switch_ops = &rtldsa_93xx_switch_ops,
+	.cpu_port = RTL931X_CPU_PORT,
+	.isr_glb_src = RTL931X_ISR_GLB_SRC,
+	.isr_port_link_sts_chg = RTL931X_ISR_PORT_LINK_STS_CHG,
+	.imr_port_link_sts_chg = RTL931X_IMR_PORT_LINK_STS_CHG,
+	/* imr_glb does not exist on RTL931X */
+	.port_ignore = 0x3f,
+
+	.iso = &otto_iso_931x_cfg,
+	.l2 = &otto_l2_931x_cfg,
+	.lag = &otto_lag_931x_cfg,
+	.led = &otto_led_931x_cfg,
+	.mac = &otto_mac_931x_cfg,
+	.mirror = &otto_mirror_931x_cfg,
+	.pie = &otto_pie_931x_cfg,
+	.qos = &otto_qos_931x_cfg,
+	.stats = &otto_stats_931x_cfg,
+	.storm = &otto_storm_931x_cfg,
+	.rma = &otto_rma_931x_cfg,
+	.stp = &otto_stp_931x_cfg,
+	.tc = &otto_tc_931x_cfg,
+	.vlan = &otto_vlan_931x_cfg,
+};
 
 static const struct of_device_id rtl83xx_switch_of_ids[] = {
 	{

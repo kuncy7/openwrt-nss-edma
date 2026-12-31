@@ -312,6 +312,11 @@ struct rteth_ctrl {
 	struct rteth_tx_data	*tx_data;
 	struct timer_list	tx_timer;
 	struct work_struct	reset_work;
+	enum {
+		RTETH_RESET_DISABLED,
+		RTETH_RESET_IDLE,
+		RTETH_RESET_PENDING,
+	} reset_state; /* protected by tx_lock */
 };
 
 struct rteth_cfg {
@@ -337,7 +342,6 @@ struct rteth_cfg {
 	int dma_tx_base;
 	int rst_glb_ctrl;
 	bool align_jumbo_frags;	/* split frames need aligned RX buffers */
-	bool tx_queue_from_priority;
 	u32 mac_reg[RTETH_MAX_MAC_REGS];
 	void (*confirm_disable_irqs)(struct rteth_ctrl *ctrl, unsigned long *rings);
 	void (*enable_rx_irq)(struct rteth_ctrl *ctrl, int ring);

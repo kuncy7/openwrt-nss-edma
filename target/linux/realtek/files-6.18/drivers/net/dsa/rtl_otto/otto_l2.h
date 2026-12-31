@@ -55,6 +55,7 @@ struct otto_l2_cfg {
 	u32 port_new_sa_fwd;
 	u32 port_static_mv_act;
 	u32 self_mac_trap_ctrl;
+	u32 trk_static_mv_act;
 	enum otto_table_id uc_tbl;
 
 	void (*enable_bcast_flood)(struct otto_dsa_priv *priv, int port, bool enable);
@@ -69,7 +70,7 @@ struct otto_l2_cfg {
 	u64 (*read_cam)(struct otto_dsa_priv *priv, int idx, struct otto_l2_entry *e);
 	u64 (*read_entry_using_hash)(struct otto_dsa_priv *priv,
 				     u32 hash, u32 pos, struct otto_l2_entry *e);
-	u64 (*read_mcast_pmask)(int idx);
+	int (*read_mcast_pmask)(int idx, u64 *portmask);
 	int (*set_ageing_time)(struct otto_dsa_priv *priv, unsigned long msec);
 	void (*set_uc_lm_act)(struct otto_dsa_priv *priv, int port, u32 action);
 	void (*write_cam)(struct otto_dsa_priv *priv, int idx, struct otto_l2_entry *e);
